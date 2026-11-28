@@ -1,0 +1,9 @@
+name = "cnn_conv_head_rut"
+kind = "cnn"
+surface = "rut_v2"
+test_start = "2013-01-01"
+
+[params]
+head = "conv"
+lookback = 5
+seeds = 5
