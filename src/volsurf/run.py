@@ -1,4 +1,8 @@
-"""Run one experiment: ``python -m volsurf.run CONFIG [--runs-dir runs] [--holdout]``."""
+"""Run one experiment: ``python -m volsurf.run CONFIG [--runs-dir runs] [--holdout]``.
+
+The config's optional ``surface`` key names the surface to forecast (see ``volsurf.data.SURFACES``;
+default ``spx_v1``). It is recorded in ``meta.json``.
+"""
 
 import argparse
 import json
@@ -12,7 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from volsurf.data import load_surface
+from volsurf.data import DEFAULT_SURFACE, load_surface, surface_file
 from volsurf.ensemble import average_runs
 from volsurf.io import save_run, validate_run_name
 from volsurf.models import EXOG_KINDS, build_model
@@ -110,19 +114,27 @@ def main(argv: list[str] | None = None) -> Path:
     except ValueError as err:
         parser.error(str(err))
     params = config.get("params", {})
+    surface_name = config.get("surface", DEFAULT_SURFACE)
     start = time.perf_counter()
     if config["kind"] == "ensemble":
         # Averages saved forecasts from the same runs directory; no surface or fitting needed.
         preds, members = average_runs(args.runs_dir, params["members"], params.get("weights"))
         fit_log: object = []
         holdout = members[0]["include_holdout"]
+        if "surface" in config and config["surface"] != members[0]["surface"]:
+            parser.error(f"surface {config['surface']!r} contradicts the members' {members[0]['surface']!r}")
+        surface_name = members[0]["surface"]
         if args.holdout and not holdout:
             raise ValueError("--holdout contradicts the ensemble members, which exclude the hold-out")
         extra = {"members": members}
     else:
         blocks, params = _split_exog(config["kind"], params)
         holdout = args.holdout
-        surface = load_surface(include_holdout=holdout)
+        try:
+            path = surface_file(surface_name)
+        except ValueError as err:
+            parser.error(str(err))
+        surface = load_surface(path, include_holdout=holdout)
         exog, extra = None, {}
         if blocks is not None:
             # imported here so that runs without exogenous inputs do not need the features module
@@ -141,6 +153,7 @@ def main(argv: list[str] | None = None) -> Path:
         "timestamp": datetime.now(UTC).isoformat(),
         "runtime_seconds": runtime,
         "include_holdout": holdout,
+        "surface": surface_name,
         "fit_log": fit_log,
         **extra,
     }

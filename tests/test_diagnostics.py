@@ -108,7 +108,7 @@ def test_diagnose_cli_on_synthetic_runs(tmp_path, monkeypatch, synthetic_surface
     from volsurf import diagnose
     from volsurf.io import save_run
 
-    monkeypatch.setattr(diagnose, "load_surface", lambda include_holdout=False: synthetic_surface)
+    monkeypatch.setattr(diagnose, "load_surface", lambda *args, **kwargs: synthetic_surface)
     actual = synthetic_surface.loc["2020-01-01":]
     persistence = synthetic_surface.shift(1).loc[actual.index]
     better = 0.8 * persistence + 0.2 * actual

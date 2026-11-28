@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from volsurf.data import DEFAULT_SURFACE
 from volsurf.io import load_run, validate_run_name
 
 
@@ -17,9 +18,10 @@ def average_runs(
     Weights default to equal; they must be non-negative, one per member, and sum to 1. All
     members must share the index and columns (same order) of the first one, else
     ``ValueError`` naming the offending member. Members must also agree on ``include_holdout``
-    (from ``meta.json``) and ``test_start`` (from ``config.toml``), else ``ValueError``.
-    Returns the averaged forecast and ``{"name", "commit", "timestamp", "include_holdout",
-    "test_start"}`` for each member, in order.
+    and ``surface`` (from ``meta.json``; runs saved before surfaces were named used ``spx_v1``) and
+    on ``test_start`` (from ``config.toml``), else ``ValueError``. Returns the averaged forecast
+    and ``{"name", "commit", "timestamp", "include_holdout", "surface", "test_start"}`` for each
+    member, in order.
     """
     if not members:
         raise ValueError("an ensemble needs at least one member (members is empty)")
@@ -49,10 +51,11 @@ def average_runs(
                 "commit": meta.get("commit"),
                 "timestamp": meta.get("timestamp"),
                 "include_holdout": bool(meta.get("include_holdout", False)),
+                "surface": meta.get("surface", DEFAULT_SURFACE),
                 "test_start": None if test_start is None else str(test_start),
             }
         )
-        for key in ("include_holdout", "test_start"):
+        for key in ("include_holdout", "surface", "test_start"):
             if info[-1][key] != info[0][key]:
                 raise ValueError(
                     f"member {name!r} has {key}={info[-1][key]!r} but {info[0]['name']!r} "

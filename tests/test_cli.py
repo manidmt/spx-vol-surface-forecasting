@@ -57,7 +57,7 @@ def _save(run_dir: Path, name: str, preds: pd.DataFrame) -> Path:
 @pytest.fixture
 def synthetic_runs(tmp_path, monkeypatch, synthetic_surface):
     """Three runs on the synthetic surface, each with a NaN day of its own, and the actual surface."""
-    monkeypatch.setattr(evaluate, "load_surface", lambda include_holdout=False: synthetic_surface)
+    monkeypatch.setattr(evaluate, "load_surface", lambda *args, **kwargs: synthetic_surface)
     actual = synthetic_surface.loc["2020-01-01":]
     persistence = synthetic_surface.shift(1).loc[actual.index]
     better = 0.8 * persistence + 0.2 * actual
@@ -133,7 +133,7 @@ def test_evaluate_rejects_duplicate_run_names(tmp_path, synthetic_runs, capsys):
 
 @pytest.fixture
 def synthetic_data(monkeypatch, synthetic_surface):
-    monkeypatch.setattr(run, "load_surface", lambda include_holdout=False: synthetic_surface)
+    monkeypatch.setattr(run, "load_surface", lambda *args, **kwargs: synthetic_surface)
 
 
 def _config(tmp_path: Path, name: str, extra: str = "") -> Path:
@@ -183,3 +183,27 @@ def test_overwrite_publishes_complete_new_run(tmp_path, synthetic_data):
     assert (run_dir / "config.toml").read_text() == config.read_text()
     assert sorted(p.name for p in run_dir.iterdir()) == ["config.toml", "meta.json", "predictions.parquet"]
     assert [p.name for p in runs_dir.iterdir()] == ["toy"]
+
+
+def test_run_loads_the_configured_surface(tmp_path, monkeypatch, synthetic_surface):
+    from volsurf.data import SURFACES
+
+    paths = []
+
+    def fake_load(path, include_holdout=False):
+        paths.append(path)
+        return synthetic_surface
+
+    monkeypatch.setattr(run, "load_surface", fake_load)
+    runs_dir = tmp_path / "runs"
+    run_dir = run.main([str(_config(tmp_path, "toy")), "--runs-dir", str(runs_dir)])
+    assert json.loads((run_dir / "meta.json").read_text())["surface"] == "spx_v1"
+    run_dir = run.main([str(_config(tmp_path, "toy2", 'surface = "spx_v2"\n')), "--runs-dir", str(runs_dir)])
+    assert json.loads((run_dir / "meta.json").read_text())["surface"] == "spx_v2"
+    assert paths == [SURFACES["spx_v1"], SURFACES["spx_v2"]]
+
+
+def test_run_rejects_unknown_surface(tmp_path, synthetic_data, capsys):
+    with pytest.raises(SystemExit):
+        run.main([str(_config(tmp_path, "toy", 'surface = "vix"\n')), "--runs-dir", str(tmp_path / "runs")])
+    assert "unknown surface" in capsys.readouterr().err
