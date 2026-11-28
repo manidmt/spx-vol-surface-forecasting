@@ -1,0 +1,4 @@
+name = "persistence_long"
+kind = "persistence"
+surface = "spx_v2"
+test_start = "2008-01-01"
