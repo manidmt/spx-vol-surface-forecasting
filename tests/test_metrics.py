@@ -227,3 +227,14 @@ def test_dm_table_holm_ignores_nan_p_values():
         # two valid tests in the family: smallest p is multiplied by 2, the largest by 1
         expected = np.minimum(1.0, np.maximum.accumulate(np.sort(v["p_value"].to_numpy()) * [2, 1]))
         np.testing.assert_allclose(np.sort(v["p_holm"].to_numpy()), expected)
+
+
+def test_select_days():
+    from volsurf.metrics import select_days
+
+    index = pd.bdate_range("2020-01-01", periods=10)
+    frame = pd.DataFrame({"x": range(10)}, index=index, dtype=float)
+    out = select_days({"a": frame, "b": frame.iloc[2:]}, index[1], index[6], exclude=index[[3, 9]])
+    assert list(out["a"].index) == list(index[[1, 2, 4, 5, 6]])
+    assert list(out["b"].index) == list(index[[2, 4, 5, 6]])
+    assert select_days({"a": frame})["a"].equals(frame)

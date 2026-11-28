@@ -1,8 +1,10 @@
 """Compare runs: ``python -m volsurf.evaluate RUN_DIR [RUN_DIR ...] [--reference persistence]``.
 
 Every table is computed on one common mask: the days on which the actual surface and every run
-are finite. Models are compared against persistence (when a persistence run is loaded) and
-against ``--reference`` when it is a different run.
+are finite. ``--surface`` names the actual surface (default ``spx_v1``); ``--start``, ``--end`` and
+``--exclude-flat`` restrict the days evaluated before the mask is formed. Models are compared
+against persistence (when a persistence run is loaded) and against ``--reference`` when it is a
+different run.
 """
 
 import argparse
@@ -11,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from volsurf.data import load_surface
+from volsurf.data import DEFAULT_SURFACE, flat_days, load_surface, surface_file
 from volsurf.io import load_run
 from volsurf.metrics import (
     dm_table,
@@ -20,6 +22,7 @@ from volsurf.metrics import (
     mae_by_tenor,
     rmse_by_point,
     rmse_by_tenor,
+    select_days,
     summary,
 )
 
@@ -67,6 +70,14 @@ def main(argv: list[str] | None = None) -> dict[str, pd.DataFrame]:
     parser.add_argument("run_dirs", type=Path, nargs="+")
     parser.add_argument("--reference", default=PERSISTENCE)
     parser.add_argument("--holdout", action="store_true", help="include the hold-out period")
+    parser.add_argument("--surface", default=DEFAULT_SURFACE, help="surface the runs forecast")
+    parser.add_argument("--start", type=pd.Timestamp, help="first day evaluated (inclusive)")
+    parser.add_argument("--end", type=pd.Timestamp, help="last day evaluated (inclusive)")
+    parser.add_argument(
+        "--exclude-flat",
+        action="store_true",
+        help="leave out days that touch a flat-extrapolated point at t-1 or t (_v2 surfaces)",
+    )
     args = parser.parse_args(argv)
 
     preds: dict[str, pd.DataFrame] = {}
@@ -83,11 +94,17 @@ def main(argv: list[str] | None = None) -> dict[str, pd.DataFrame]:
     if args.reference not in references:
         references.append(args.reference)
 
-    actual = load_surface(include_holdout=args.holdout)
+    try:
+        actual = load_surface(surface_file(args.surface), include_holdout=args.holdout)
+        exclude = flat_days(args.surface, actual.index, args.holdout) if args.exclude_flat else None
+    except ValueError as err:
+        parser.error(str(err))
+    preds = select_days(preds, args.start, args.end, exclude)
     errs = errors(actual, preds)
     tables = comparison_tables(errs, references)
     with pd.option_context("display.width", 250, "display.max_columns", None, "display.max_rows", None):
-        print(f"Days evaluated: {len(next(iter(errs.values())))}\n")
+        days = next(iter(errs.values())).index
+        print(f"Surface {args.surface}; days evaluated: {len(days)} ({days[0].date()} → {days[-1].date()})\n")
         print(tables["summary"].round(4), "\n")
         print("MAE by tenor\n", tables["by_tenor"].round(4), "\n")
         print("RMSE by tenor\n", tables["by_tenor_rmse"].round(4), "\n")

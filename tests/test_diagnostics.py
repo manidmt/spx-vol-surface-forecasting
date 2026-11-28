@@ -120,3 +120,5 @@ def test_diagnose_cli_on_synthetic_runs(tmp_path, monkeypatch, synthetic_surface
     assert tables["overall"].loc["better", "mae_vs_ref"] < 0
     assert tables["overall"].loc["better", "cw_p"] < 0.05
     assert (tmp_path / "out" / "by_year.csv").exists()
+    window = diagnose.main([*dirs, "--reference", "persistence", "--start", "2021-01-01"])
+    assert window["overall"].loc["better", "n_days"] == (actual.index >= "2021-01-01").sum()

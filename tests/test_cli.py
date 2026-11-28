@@ -207,3 +207,25 @@ def test_run_rejects_unknown_surface(tmp_path, synthetic_data, capsys):
     with pytest.raises(SystemExit):
         run.main([str(_config(tmp_path, "toy", 'surface = "vix"\n')), "--runs-dir", str(tmp_path / "runs")])
     assert "unknown surface" in capsys.readouterr().err
+
+
+def test_evaluate_restricts_days(synthetic_runs, monkeypatch):
+    dirs, preds, actual = synthetic_runs
+    full = evaluate.main(list(map(str, dirs)))
+    window = evaluate.main([*map(str, dirs), "--start", "2020-03-02", "--end", "2020-06-30"])
+    errs = errors(actual, {k: v.loc["2020-03-02":"2020-06-30"] for k, v in preds.items()})
+    np.testing.assert_allclose(window["summary"]["mae"], summary(errs)["mae"])
+    assert not np.allclose(window["summary"]["mae"], full["summary"]["mae"])
+
+    dropped = preds["persistence"].index[30:60]
+    monkeypatch.setattr(evaluate, "flat_days", lambda name, index, holdout=False: dropped)
+    flat = evaluate.main([*map(str, dirs), "--surface", "spx_v2", "--exclude-flat"])
+    errs = errors(actual, {k: v.drop(dropped, errors="ignore") for k, v in preds.items()})
+    np.testing.assert_allclose(flat["summary"]["mae"], summary(errs)["mae"])
+
+
+def test_evaluate_rejects_unknown_surface(synthetic_runs, capsys):
+    dirs, _, _ = synthetic_runs
+    with pytest.raises(SystemExit):
+        evaluate.main([*map(str, dirs), "--surface", "vix"])
+    assert "unknown surface" in capsys.readouterr().err
