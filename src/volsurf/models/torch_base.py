@@ -133,6 +133,11 @@ class TorchForecaster(Forecaster):
     seed 0's validation losses in candidate order (one entry for a scalar), and the final
     branch weight norm for each seed. Exogenous settings require ``n_exog > 0`` when they
     differ from their defaults.
+
+    Seed ``k`` (``0 <= k < seeds``) initialises and shuffles with ``torch.manual_seed(seed_offset +
+    k)``, so ``seed_offset`` gives an independent set of seeds. ``train_window`` (rows) restricts
+    every refit to the pairs whose window ends in the last ``train_window`` rows of the history
+    (a rolling training window, scaling statistics included); ``None`` keeps them all.
     """
 
     def __init__(
@@ -155,6 +160,8 @@ class TorchForecaster(Forecaster):
         exog_clip: float | None = None,
         exog_l2: list[float] | float = 0.0,
         memory: list[int] | tuple[int, ...] = (),
+        seed_offset: int = 0,
+        train_window: int | None = None,
     ) -> None:
         super().__init__()
         self.name = name
@@ -184,6 +191,14 @@ class TorchForecaster(Forecaster):
         self.exog_clip = exog_clip
         self.exog_l2 = exog_l2
         self.memory = _check_memory(memory)
+        if isinstance(seed_offset, bool) or not isinstance(seed_offset, int) or seed_offset < 0:
+            raise ValueError("seed_offset must be a non-negative integer")
+        if train_window is not None and (
+            isinstance(train_window, bool) or not isinstance(train_window, int) or train_window < 1
+        ):
+            raise ValueError("train_window must be a positive integer or None")
+        self.seed_offset = seed_offset
+        self.train_window = train_window
         self.nets: list[nn.Module] = []
         # scaling statistics, fitted on the training rows at each refit
         self.sd_change: np.float32 | None = None
@@ -217,6 +232,8 @@ class TorchForecaster(Forecaster):
             if self.n_exog:
                 Z = exog.to_numpy(dtype=np.float32)
                 ok &= np.isfinite(Z).all(axis=1)
+            if self.train_window is not None:
+                ok[: max(len(ok) - self.train_window, 0)] = False
             Xtr, Ytr = X[ok], Y[ok]
             n_val = self._n_val(len(Xtr))
             if len(Xtr) - n_val < 1:
@@ -280,7 +297,7 @@ class TorchForecaster(Forecaster):
                     net, last_epoch, _ = self._train(inputs, Y_scaled, seed, n_tenors, n_moneyness, chosen)
                 self.nets.append(net)
                 epochs.append(last_epoch)
-            log = {"refit": history.index[-1], "epochs": epochs}
+            log = {"refit": history.index[-1], "epochs": epochs, "n_pairs": len(Xtr)}
             if self.n_exog:
                 log.update(
                     exog_l2=chosen,
@@ -356,7 +373,7 @@ class TorchForecaster(Forecaster):
         row-aligned with ``Y``; the network receives them as positional arguments.
         """
         # PyTorch has no model.fit(): the loop below is what Keras' fit() does internally
-        torch.manual_seed(seed)  # ≈ keras.utils.set_random_seed: fixes init and shuffling
+        torch.manual_seed(self.seed_offset + seed)  # ≈ keras.utils.set_random_seed: init and shuffling
         n_val = self._n_val(len(Y))
         train_inputs, val_inputs = [t[:-n_val] for t in inputs], [t[-n_val:] for t in inputs]
         Y_train, Y_val = Y[:-n_val], Y[-n_val:]
