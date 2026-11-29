@@ -1,0 +1,74 @@
+"""Economic significance of surface forecasts: a stylised one-day vega trade and its break-even cost.
+
+At the close of ``t-1`` the forecast change of a grid point is ``f_t = forecast_t - actual_{t-1}``.
+The trade holds ``sign(f_t)`` units of vega over day ``t`` (or nothing when the signal is filtered
+out), so its P&L in vol points is ``position_t * (actual_t - actual_{t-1})``. Gamma, theta and the
+volatility risk premium are left out: the trade isolates the information in the forecast. A cost of
+``c`` vol points per unit of vega traded costs ``c * |position_t - position_{t-1}|`` a day, so the
+break-even cost is the total P&L divided by the total turnover.
+"""
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+from volsurf.diagnostics import newey_west_variance
+
+
+def forecast_change(preds: pd.DataFrame, actual: pd.DataFrame, point: tuple) -> pd.Series:
+    """``f_t``: the forecast for ``t`` minus the actual level of the previous date of ``actual``."""
+    previous = actual[point].shift(1).reindex(preds.index)
+    return (preds[point] - previous).rename("forecast_change")
+
+
+def realised_change(actual: pd.DataFrame, point: tuple, index: pd.DatetimeIndex) -> pd.Series:
+    """``actual_t - actual_{t-1}`` (previous date of ``actual``) on the days of ``index``."""
+    return actual[point].diff().reindex(index).rename("realised_change")
+
+
+def positions(f: pd.Series, quantile: float = 0.0, window: int = 252) -> pd.Series:
+    """``sign(f)``, kept only when ``|f|`` exceeds the ``quantile`` of the previous ``window`` values.
+
+    The threshold uses the earlier forecasts only (ex ante); with ``quantile = 0`` every day trades.
+    Days before ``window`` earlier forecasts exist do not trade when ``quantile > 0``.
+    """
+    if not 0 <= quantile < 1:
+        raise ValueError("quantile must be in [0, 1)")
+    position = np.sign(f)
+    if quantile > 0:
+        threshold = f.abs().rolling(window, min_periods=window).quantile(quantile).shift(1)
+        position = position.where(f.abs() > threshold, 0.0)
+    return position.rename("position")
+
+
+def trade_summary(f: pd.Series, realised: pd.Series, quantile: float = 0.0, window: int = 252) -> dict:
+    """Hit rate, mean daily P&L (vol points) with its Newey-West t, turnover and break-even cost.
+
+    Only days with a finite signal and a finite realised change count; the position is flat on the
+    others. The hit rate is over the days with a position.
+    """
+    ok = f.notna() & realised.notna()
+    position = positions(f[ok], quantile, window)
+    pnl = position * realised[ok]
+    turnover = position.diff().abs().fillna(position.abs())
+    trading = position != 0
+    var = newey_west_variance(pnl.to_numpy()) / len(pnl)
+    t = float(pnl.mean() / np.sqrt(var)) if var > 0 else float("nan")
+    return {
+        "days": int(len(pnl)),
+        "trading_days": int(trading.sum()),
+        "hit_rate": float((np.sign(realised[ok][trading]) == position[trading]).mean()),
+        "mean_pnl": float(pnl.mean()),
+        "t_nw": t,
+        "p_nw": float(2 * stats.norm.sf(abs(t))),
+        "turnover_per_day": float(turnover.mean()),
+        "break_even": float(pnl.sum() / turnover.sum()) if turnover.sum() > 0 else float("nan"),
+    }
+
+
+def bs_vega(spot, strike, years, vol) -> np.ndarray:
+    """Black-Scholes vega per vol point (price change for +0.01 of volatility), zero rates and dividends."""
+    spot, strike, years, vol = (np.asarray(x, dtype=float) for x in (spot, strike, years, vol))
+    sqrt_t = np.sqrt(years)
+    d1 = (np.log(spot / strike) + 0.5 * vol**2 * years) / (vol * sqrt_t)
+    return spot * stats.norm.pdf(d1) * sqrt_t / 100.0
