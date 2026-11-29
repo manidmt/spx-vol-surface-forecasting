@@ -320,7 +320,8 @@ uv.lock
 Every model runs under one walk-forward protocol, implemented once in `src/volsurf/`:
 
 ```
-data.py            load the clean surface; drop the hold-out period unless asked
+data.py            named surfaces (spx_v1, spx_v2, ndx_v2, rut_v2); drop the hold-out unless asked
+dataset.py         build the version-2 surfaces from the raw Bloomberg files (cleaning rules)
 protocol.py        monthly refit schedule and the walk-forward runner
 models/base.py     Forecaster interface: fit(history) and predict_change(history)
 models/baselines.py  persistence and per-point AR(1) with Huber loss
@@ -352,7 +353,9 @@ Each run saves its predictions (`predictions.parquet`), a copy of its config and
 commit, runtime, epochs per refit); a rerun replaces the previous run only once it is complete.
 `evaluate` compares any set of runs on the days they all cover: MAE and RMSE overall, by tenor and by
 grid point, R² OOS and Diebold-Mariano tests against persistence and, with `--reference NAME`,
-against that run as well.
+against that run as well. A config's `surface` key picks the surface to forecast; `evaluate` and
+`diagnose` take `--surface` to match it, `--start`/`--end` to evaluate a sub-period of the saved
+forecasts, and `--exclude-flat` to leave out days that touch a flat-extrapolated point.
 Dates from 2026-10-08 onwards are a clean hold-out: both commands drop them unless `--holdout` is
 passed.
 
