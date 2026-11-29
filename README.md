@@ -322,6 +322,31 @@ forecasts all three indices, `configs/pooled/`). Against the single-index networ
 - With 2.3 times the data and no change, sample size does not limit these networks. The ceiling of
   about 1 % over persistence comes from the information in the last five surfaces.
 
+**Regime gate** (pre-registered). The forecast gain over persistence grows with the vol state, so
+the state might change how the networks should map the surface to the forecast. The 1x1 head gets
+three extra zero-initialised expert heads on the same feature map, weighted by a softmax gate.
+The gate sees only the state of the surface at the close: the log 30-day ATM level, its log ratio
+to the 12-month ATM, and the log mean absolute change of the 30-day ATM over 21 days. The control is
+the same model with the gate fed zeros, which is the same function class as the base network.
+Frozen hyperparameters, SPX 2008-2026 (4,592 days), DM on absolute loss
+(`configs/gate/`):
+
+| Comparison | CNN | ConvLSTM |
+|---|---|---|
+| Gated vs base network | +0.30 %, p = 0.13 | +0.08 %, p = 0.40 |
+| Gated vs constant-gate control (the regime information) | +0.29 %, p = 0.14 | −0.07 %, p = 0.20 |
+| Control vs base network | +0.00 %, p = 0.97 | +0.15 %, p = 0.11 |
+| Gated vs persistence | −0.6 %, p = 0.21 | −1.1 %, p < 0.001 |
+
+- The gate does not help either network. The pre-registered rule closes the line: the gated model
+  had to beat its control by at least 0.3 %.
+- It does not help on calm days either, where the base networks are weakest: −0.1 % for both
+  (p ≥ 0.32). The gated CNN loses 0.7 % in the most volatile tercile (p = 0.07).
+- The gate does not collapse onto one expert: its mean weights stay near one third. On 2021-2026 both
+  gated networks are 0.2 % better than the base ones (p = 0.27 and 0.09), within the seed noise.
+- The state of the surface at the close is already in the networks' level channel. Mapping it
+  through a gate adds nothing.
+
 ## Repository layout
 
 ```
@@ -378,6 +403,8 @@ against that run as well. A config's `surface` key picks the surface to forecast
 forecasts, and `--exclude-flat` to leave out days that touch a flat-extrapolated point. A neural
 config can instead give `pool`, a list of surfaces on the same calendar: one network is trained on
 all of them and the run is saved once per surface, as `NAME_SURFACE`.
+`gate_experts = K` adds the regime gate to a CNN (conv head) or ConvLSTM; `gate_constant = true`
+feeds it zeros (the control).
 Dates from 2026-10-08 onwards are a clean hold-out: both commands drop them unless `--holdout` is
 passed.
 

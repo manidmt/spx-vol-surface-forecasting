@@ -8,6 +8,10 @@ n_moneyness)``; Keras' default is channels-last, ``(batch, time, tenor, moneynes
 Optional exogenous inputs (``n_exog > 0``) enter through ``ExogBranch``: a linear map of the
 scaled exogenous row of the window's last day, added to the network's output.
 
+With ``gate_experts = K > 0`` the network's 1x1 head gets ``K`` extra zero-initialised heads
+(experts) on the same feature map, mixed by a softmax gate that sees only the regime state of the
+surface at the close (``regime_state``): see ``RegimeGate``.
+
 A history may also stack several surfaces on the same grid under a leading ``surface`` column
 level (see ``split_surfaces``). The trainer then pools them: one set of networks is fitted on the
 pairs of every surface, each scaled with its own statistics, and every surface is forecast.
@@ -42,6 +46,29 @@ def split_surfaces(frame: pd.DataFrame) -> list[pd.DataFrame]:
     if not pd.concat(blocks, axis=1, keys=names).columns.equals(frame.columns):
         raise ValueError("the columns of each stacked surface must be contiguous")
     return blocks
+
+
+GATE_STATE = ("log_atm_30d", "log_atm_30d_over_12m", "log_atm_30d_activity")
+
+
+def regime_state(levels: np.ndarray, columns: pd.Index, window: int = 21) -> np.ndarray:
+    """Regime state at the close of every row, from that row and the earlier ones only.
+
+    ``levels`` is ``(T, n_points)`` in the order of ``columns`` (tenor, moneyness). Returns float32
+    ``(T, 3)``: the log of the 30-day ATM level, the log of its ratio to the 12-month ATM level
+    (the slope of the term structure) and the log of the mean absolute daily change of the 30-day
+    ATM over the last ``window`` days (how much the surface is moving; the ex-ante state of
+    ``volsurf.diagnostics``). Rows without ``window`` earlier changes, or with a zero level or
+    activity, are not finite.
+    """
+    levels = np.asarray(levels, dtype=float)
+    atm30 = levels[:, columns.get_loc(("30DAY", 100.0))]
+    atm12 = levels[:, columns.get_loc(("12MTH", 100.0))]
+    change = np.abs(np.diff(atm30, prepend=np.nan))
+    activity = pd.Series(change).rolling(window, min_periods=window).mean().to_numpy()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        state = np.column_stack([np.log(atm30), np.log(atm30 / atm12), np.log(activity)])
+    return state.astype(np.float32)
 
 
 def _check_memory(memory) -> tuple[int, ...]:
@@ -113,6 +140,41 @@ class ExogBranch(nn.Module):
         return self.net(x) + self.linear(z)
 
 
+class RegimeGate(nn.Module):
+    """Wrap a surface network with a 1x1 head: ``K`` residual expert heads mixed by a regime gate.
+
+    ``forward(x, s) = head(h) + sum_k g_k(s) * expert_k(h)``, where ``h = net.features(x)`` is the
+    network's feature map, ``expert_k`` are 1x1 convolutions like the head, starting at zero (so the
+    untrained wrapper forecasts what ``net`` does), and ``g(s) = softmax(gate(s))`` weights them
+    by the scaled regime state ``s`` (``(batch, n_state)``). The gate is the only place where the
+    state enters: it changes how the surface's own features map to the forecast, it does not add
+    to the forecast directly. Its default random initialisation breaks the symmetry between the
+    zero experts. With a constant state the mixture is a single 1x1 head (the same function class
+    as ``net``), which makes a constant-state twin the control for the regime information.
+    """
+
+    def __init__(self, net: nn.Module, n_state: int, experts: int) -> None:
+        super().__init__()
+        head = getattr(net, "head", None)
+        if not (hasattr(net, "features") and isinstance(head, nn.Conv2d) and head.kernel_size == (1, 1)):
+            raise ValueError("the regime gate needs a network with features() and a 1x1 conv head")
+        self.net = net
+        self.experts = nn.Conv2d(head.in_channels, experts, 1)
+        nn.init.zeros_(self.experts.weight)
+        nn.init.zeros_(self.experts.bias)
+        self.gate = nn.Linear(n_state, experts)
+
+    def weights(self, s: torch.Tensor) -> torch.Tensor:
+        """Gate weights ``(batch, experts)``, summing to one."""
+        return torch.softmax(self.gate(s), dim=1)
+
+    def forward(self, x: torch.Tensor, s: torch.Tensor) -> torch.Tensor:
+        """Map windows ``x`` and regime states ``s`` to ``(batch, n_points)`` scaled changes."""
+        h = self.net.features(x)
+        expert_out = self.experts(h).flatten(2)  # (batch, experts, n_points)
+        return self.net.head(h).flatten(1) + (self.weights(s).unsqueeze(2) * expert_out).sum(dim=1)
+
+
 @contextmanager
 def _deterministic(enabled: bool) -> Iterator[None]:
     """Turn on PyTorch's deterministic algorithms inside the block and restore the old setting."""
@@ -163,6 +225,13 @@ class TorchForecaster(Forecaster):
     splits, with no indicator of which surface a pair comes from. ``predict_change`` then
     forecasts every surface, in column order. Pooling cannot be combined with exogenous inputs.
 
+    ``gate_experts = K`` (0 for none, else at least 2) wraps every network in ``RegimeGate`` with
+    ``K`` experts; the regime state (``regime_state`` with ``gate_window`` days) of the window's last
+    day is standardised with the mean and standard deviation of the usable fitting rows, which
+    also drop rows without a finite state. ``gate_constant=True`` feeds the gate zeros instead
+    (the control). The fit log records each seed's mean gate weights on its training rows. The
+    gate cannot be combined with exogenous inputs or pooled surfaces.
+
     Seed ``k`` (``0 <= k < seeds``) initialises and shuffles with ``torch.manual_seed(seed_offset +
     k)``, so ``seed_offset`` gives an independent set of seeds. ``train_window`` (rows) restricts
     every refit to the pairs whose window ends in the last ``train_window`` rows of the history
@@ -191,6 +260,9 @@ class TorchForecaster(Forecaster):
         memory: list[int] | tuple[int, ...] = (),
         seed_offset: int = 0,
         train_window: int | None = None,
+        gate_experts: int = 0,
+        gate_constant: bool = False,
+        gate_window: int = 21,
     ) -> None:
         super().__init__()
         self.name = name
@@ -228,6 +300,20 @@ class TorchForecaster(Forecaster):
             raise ValueError("train_window must be a positive integer or None")
         self.seed_offset = seed_offset
         self.train_window = train_window
+        valid_experts = isinstance(gate_experts, int) and not isinstance(gate_experts, bool)
+        if not valid_experts or gate_experts == 1 or gate_experts < 0:
+            raise ValueError("gate_experts must be 0 (no gate) or an integer of at least 2")
+        if isinstance(gate_window, bool) or not isinstance(gate_window, int) or gate_window < 2:
+            raise ValueError("gate_window must be an integer of at least 2")
+        if not gate_experts and (gate_constant or gate_window != 21):
+            raise ValueError("non-default gate_* settings require gate_experts > 0")
+        if gate_experts and n_exog:
+            raise ValueError("the regime gate cannot be combined with exogenous inputs")
+        self.gate_experts = gate_experts
+        self.gate_constant = gate_constant
+        self.gate_window = gate_window
+        self.mu_s: np.ndarray | None = None  # regime-state centre and scale (gate_experts > 0 only)
+        self.sd_s: np.ndarray | None = None
         self.nets: list[nn.Module] = []
         # scaling statistics, fitted on the training rows at each refit
         self.sd_change: np.float32 | None = None
@@ -255,8 +341,10 @@ class TorchForecaster(Forecaster):
         refit = f"refit on history ending {history.index[-1].date()}" if len(history) else "refit"
         self._check_exog(history, exog)
         blocks = split_surfaces(history)
-        if len(blocks) > 1 and self.n_exog:
-            raise ValueError(f"{self.name}: pooled surfaces cannot be combined with exogenous inputs")
+        if len(blocks) > 1 and (self.n_exog or self.gate_experts):
+            raise ValueError(
+                f"{self.name}: pooled surfaces cannot be combined with exogenous inputs or a gate"
+            )
         with _deterministic(self.deterministic):
             n_tenors, n_moneyness = grid_shape(blocks[0])
             pairs, self.stats = [], []
@@ -268,6 +356,9 @@ class TorchForecaster(Forecaster):
                 if self.n_exog:
                     Z = exog.to_numpy(dtype=np.float32)
                     ok &= np.isfinite(Z).all(axis=1)
+                if self.gate_experts:
+                    S = regime_state(levels.reshape(len(block), -1), block.columns, self.gate_window)
+                    ok &= np.isfinite(S).all(axis=1)
                 if self.train_window is not None:
                     ok[: max(len(ok) - self.train_window, 0)] = False
                 Xtr, Ytr = X[ok], Y[ok]
@@ -282,6 +373,7 @@ class TorchForecaster(Forecaster):
                 scaled = (self._scale_array(Xtr, stats), Ytr / stats["sd_y"])
                 pairs.append((*scaled, n_val))
                 Ztr = Z[ok] if self.n_exog else None  # single surface only
+                Str = S[ok] if self.gate_experts else None
             first = self.stats[0]
             self.sd_change, self.mu_level = first["sd_change"], first["mu_level"]
             self.sd_level, self.sd_y, self.sd_memory = first["sd_level"], first["sd_y"], first["sd_memory"]
@@ -306,6 +398,10 @@ class TorchForecaster(Forecaster):
                     self.mu_z = Ztr.mean(axis=0)
                 self.sd_z[self.sd_z == 0] = 1.0  # a constant column, e.g. no event in the window
                 inputs.append(self._scale_exog(Ztr))
+            if self.gate_experts:
+                self.mu_s, self.sd_s = Str.mean(axis=0), Str.std(axis=0)
+                self.sd_s[self.sd_s == 0] = 1.0
+                inputs.append(self._scale_state(Str))
             self.nets, epochs = [], []
             penalties = self.exog_l2 if isinstance(self.exog_l2, list) else [self.exog_l2]
             chosen = penalties[0]
@@ -332,6 +428,9 @@ class TorchForecaster(Forecaster):
             log = {"refit": history.index[-1], "epochs": epochs, "n_pairs": len(Y_scaled)}
             if len(blocks) > 1:
                 log["n_pairs_by_surface"] = [len(y) for _, y, _ in pairs]
+            if self.gate_experts:
+                with torch.no_grad():
+                    log["gate_mean"] = [net.weights(inputs[1]).mean(dim=0).tolist() for net in self.nets]
             if self.n_exog:
                 log.update(
                     exog_l2=chosen,
@@ -354,12 +453,18 @@ class TorchForecaster(Forecaster):
         with _deterministic(self.deterministic):
             n_tenors, n_moneyness = grid_shape(blocks[0])
             forecasts = []
+            # lookback changes need one extra day; memory channels and the gate need their own span
+            rows = memory_rows(self.lookback, self.memory)
+            if self.gate_experts:
+                rows = max(rows, self.gate_window + 1)
             for block, stats in zip(blocks, self.stats, strict=True):
-                # lookback changes need one extra day; memory channels need their own span
-                recent = block.ffill().iloc[-memory_rows(self.lookback, self.memory) :]
+                recent = block.ffill().iloc[-rows:]
                 levels = recent.to_numpy(dtype=float).reshape(len(recent), n_tenors, n_moneyness)
                 window = self._scale_array(make_windows(levels, self.lookback, self.memory)[-1:], stats)
                 inputs = [torch.tensor(window, device=self.device)]
+                if self.gate_experts:
+                    flat = levels.reshape(len(recent), -1)
+                    inputs.append(self._scale_state(regime_state(flat, block.columns, self.gate_window)[-1:]))
                 if self.n_exog:
                     Z = exog.iloc[-1:].to_numpy(dtype=np.float32)
                     if self.exog_clip is not None and not np.isfinite(Z).all():
@@ -387,6 +492,11 @@ class TorchForecaster(Forecaster):
         scaled = (Z - self.mu_z) / self.sd_z
         if self.exog_clip is not None:
             scaled = np.clip(scaled, -self.exog_clip, self.exog_clip)
+        return torch.tensor(scaled, device=self.device)
+
+    def _scale_state(self, S: np.ndarray) -> torch.Tensor:
+        """Standardised regime states on the device; zeros for the constant-gate control."""
+        scaled = np.zeros_like(S) if self.gate_constant else (S - self.mu_s) / self.sd_s
         return torch.tensor(scaled, device=self.device)
 
     def _n_val(self, n_pairs: int) -> int:
@@ -455,6 +565,8 @@ class TorchForecaster(Forecaster):
         net = self.net_factory(n_tenors, n_moneyness)
         if self.n_exog:
             net = ExogBranch(net, self.n_exog, n_tenors * n_moneyness)
+        elif self.gate_experts:
+            net = RegimeGate(net, len(GATE_STATE), self.gate_experts)
         net = net.to(self.device)  # .to(device) ≈ placing on GPU
         # ≈ model.compile(optimizer=AdamW(...), loss=Huber(delta))
         opt = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)

@@ -79,8 +79,8 @@ class SurfaceConvLSTM(nn.Module):
         nn.init.zeros_(self.head.weight)
         nn.init.zeros_(self.head.bias)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Map ``(batch, 2, lookback, n_tenors, n_moneyness)`` to ``(batch, n_tenors * n_moneyness)``."""
+    def features(self, x: torch.Tensor) -> torch.Tensor:
+        """The last hidden state, ``(batch, hidden_channels, n_tenors, n_moneyness)``."""
         batch, _, lookback, n_tenors, n_moneyness = x.shape
         # zero initial state, as Keras uses by default; new_zeros keeps x's dtype and device
         h = x.new_zeros(batch, self.cell.hidden_channels, n_tenors, n_moneyness)
@@ -88,8 +88,11 @@ class SurfaceConvLSTM(nn.Module):
         # explicit loop over days ≈ what ConvLSTM2D does internally; x[:, :, t] is day t's grid
         for t in range(lookback):
             h, c = self.cell(x[:, :, t], (h, c))
-        # last h only ≈ return_sequences=False; flatten(1) ≈ keras Flatten
-        return self.head(h).flatten(1)
+        return h  # last h only ≈ return_sequences=False
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Map ``(batch, 2, lookback, n_tenors, n_moneyness)`` to ``(batch, n_tenors * n_moneyness)``."""
+        return self.head(self.features(x)).flatten(1)  # flatten(1) ≈ keras Flatten
 
 
 def make_convlstm(

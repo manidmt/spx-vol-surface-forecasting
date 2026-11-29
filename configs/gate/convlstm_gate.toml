@@ -1,0 +1,11 @@
+name = "convlstm_gate"
+kind = "convlstm"
+surface = "spx_v2"
+test_start = "2008-01-01"
+
+[params]
+hidden_channels = 16
+kernel_size = 3
+lookback = 5
+seeds = 5
+gate_experts = 3
