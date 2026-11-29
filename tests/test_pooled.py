@@ -5,6 +5,8 @@ import pandas as pd
 import pytest
 from leakage import assert_no_leakage, leakage_dates
 
+from volsurf import run
+from volsurf.io import load_run
 from volsurf.models.cnn import make_cnn
 from volsurf.models.torch_base import split_surfaces
 from volsurf.protocol import walk_forward
@@ -108,3 +110,82 @@ def test_pooled_walk_forward_has_no_leakage(synthetic_surface):
     assert out.columns.equals(stacked.columns)
     assert out.notna().any(axis=1).all()
     assert_no_leakage(tiny_cnn, stacked, TEST_START, leakage_dates(stacked, TEST_START))
+
+
+# --- runner ----------------------------------------------------------------------------------
+
+TINY = (
+    'kind = "cnn"\ntest_start = "2020-06-01"\n'
+    '[params]\nseeds = 1\nepochs = 2\npatience = 1\nchannels = 4\ndevice = "cpu"\ndeterministic = true\n'
+)
+
+
+@pytest.fixture
+def pooled_data(monkeypatch, synthetic_surface):
+    from volsurf.data import SURFACES
+
+    surface = synthetic_surface.loc[:"2020-08-31"]
+    surfaces = {SURFACES["spx_v2"]: surface, SURFACES["ndx_v2"]: other_surface(surface)}
+    monkeypatch.setattr(run, "load_surface", lambda path, include_holdout=False: surfaces[path])
+    return surface, surfaces[SURFACES["ndx_v2"]]
+
+
+def _write(tmp_path, head: str) -> str:
+    path = tmp_path / "pooled.toml"
+    path.write_text(head + TINY)
+    return str(path)
+
+
+def test_run_pooled_saves_one_run_per_surface(tmp_path, pooled_data):
+    spx, ndx = pooled_data
+    config = _write(tmp_path, 'name = "pooled"\npool = ["spx_v2", "ndx_v2"]\n')
+    dirs = run.main([config, "--runs-dir", str(tmp_path / "runs")])
+    assert [d.name for d in dirs] == ["pooled_spx_v2", "pooled_ndx_v2"]
+    model = make_cnn("pooled", seeds=1, epochs=2, patience=1, channels=4, device="cpu", deterministic=True)
+    expected = walk_forward(model, stack(spx, ndx, names=("spx_v2", "ndx_v2")), TEST_START)
+    for run_dir, surface in zip(dirs, ["spx_v2", "ndx_v2"], strict=True):
+        preds, meta = load_run(run_dir)
+        pd.testing.assert_frame_equal(preds, expected[surface], check_freq=False)
+        assert meta["surface"] == surface and meta["pool"] == ["spx_v2", "ndx_v2"]
+        assert meta["fit_log"][0]["n_pairs_by_surface"] == model.fit_log[0]["n_pairs_by_surface"]
+
+
+@pytest.mark.parametrize(
+    ("head", "match"),
+    [
+        ('name = "p"\npool = ["spx_v2"]\n', "two or more"),
+        ('name = "p"\npool = ["spx_v2", "spx_v2"]\n', "repeated"),
+        ('name = "p"\npool = ["spx_v2", "vix"]\n', "unknown surface"),
+        ('name = "p"\nsurface = "spx_v2"\npool = ["spx_v2", "ndx_v2"]\n', "not both"),
+    ],
+)
+def test_run_rejects_bad_pools(tmp_path, pooled_data, capsys, head, match):
+    with pytest.raises(SystemExit):
+        run.main([_write(tmp_path, head), "--runs-dir", str(tmp_path / "runs")])
+    assert match in capsys.readouterr().err
+
+
+def test_run_rejects_pool_for_other_kinds_and_exog(tmp_path, pooled_data, capsys):
+    path = tmp_path / "p.toml"
+    path.write_text(
+        'name = "p"\nkind = "persistence"\ntest_start = "2020-06-01"\npool = ["spx_v2", "ndx_v2"]\n'
+    )
+    with pytest.raises(SystemExit):
+        run.main([str(path), "--runs-dir", str(tmp_path / "runs")])
+    assert "only supported by the kinds" in capsys.readouterr().err
+    path.write_text('name = "p"\npool = ["spx_v2", "ndx_v2"]\n' + TINY + 'exog = ["calendar"]\n')
+    with pytest.raises(SystemExit):
+        run.main([str(path), "--runs-dir", str(tmp_path / "runs")])
+    assert "pool cannot be combined with exog" in capsys.readouterr().err
+
+
+def test_run_rejects_pools_on_different_calendars(tmp_path, monkeypatch, synthetic_surface, capsys):
+    surface = synthetic_surface.loc[:"2020-08-31"]
+    monkeypatch.setattr(
+        run,
+        "load_surface",
+        lambda path, include_holdout=False: surface if "spx" in path.name else surface.iloc[1:],
+    )
+    with pytest.raises(SystemExit):
+        run.main([_write(tmp_path, 'name = "p"\npool = ["spx_v2", "ndx_v2"]\n'), "--runs-dir", str(tmp_path)])
+    assert "calendar" in capsys.readouterr().err
