@@ -122,3 +122,12 @@ def test_diagnose_cli_on_synthetic_runs(tmp_path, monkeypatch, synthetic_surface
     assert (tmp_path / "out" / "by_year.csv").exists()
     window = diagnose.main([*dirs, "--reference", "persistence", "--start", "2021-01-01"])
     assert window["overall"].loc["better", "n_days"] == (actual.index >= "2021-01-01").sum()
+
+
+def test_giacomini_white_identical_forecasts_is_nan():
+    from volsurf.diagnostics import giacomini_white
+
+    e_ref, _ = _errors(n=300, gain=0.0, seed=2)
+    h = pd.DataFrame({"const": 1.0, "x": np.arange(len(e_ref), dtype=float)}, index=e_ref.index)
+    w, p, n = giacomini_white(e_ref, e_ref.copy(), h)
+    assert np.isnan(w) and np.isnan(p) and n == len(e_ref)
