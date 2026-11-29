@@ -130,3 +130,19 @@ def test_gate_rejects_pooled_surfaces(surface):
 def test_gated_cnn_no_leakage(surface):
     surface = surface.loc[:"2020-08-31"]
     assert_no_leakage(lambda: tiny(seeds=1), surface, TEST_START, leakage_dates(surface, TEST_START))
+
+
+@pytest.mark.parametrize("model", ["cnn_conv_head", "convlstm"])
+@pytest.mark.parametrize("variant", ["gate", "gate_const"])
+def test_gate_configs_change_only_the_gate(model, variant):
+    """The gate configs keep the frozen long-sample model and only add the gate."""
+    import tomllib
+    from pathlib import Path
+
+    configs = Path(__file__).resolve().parents[1] / "configs"
+    long = tomllib.loads((configs / "long" / f"{model}.toml").read_text())
+    gated = tomllib.loads((configs / "gate" / f"{model}_{variant}.toml").read_text())
+    assert gated.pop("name") == f"{model}_{variant}" and long.pop("name") == f"{model}_long"
+    extra = {"gate_experts": 3} | ({"gate_constant": True} if variant == "gate_const" else {})
+    assert {k: gated["params"].pop(k) for k in extra} == extra
+    assert gated == long

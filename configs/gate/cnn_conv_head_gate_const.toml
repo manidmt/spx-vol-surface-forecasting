@@ -1,0 +1,11 @@
+name = "cnn_conv_head_gate_const"
+kind = "cnn"
+surface = "spx_v2"
+test_start = "2008-01-01"
+
+[params]
+head = "conv"
+lookback = 5
+seeds = 5
+gate_experts = 3
+gate_constant = true
