@@ -115,6 +115,7 @@ def main(argv: list[str] | None = None) -> Path:
         parser.error(str(err))
     params = config.get("params", {})
     surface_name = config.get("surface", DEFAULT_SURFACE)
+    commit = _git_commit()  # read at launch: the tree may move on during a long run
     start = time.perf_counter()
     if config["kind"] == "ensemble":
         # Averages saved forecasts from the same runs directory; no surface or fitting needed.
@@ -149,7 +150,7 @@ def main(argv: list[str] | None = None) -> Path:
     runtime = time.perf_counter() - start
 
     meta = {
-        "commit": _git_commit(),
+        "commit": commit,
         "timestamp": datetime.now(UTC).isoformat(),
         "runtime_seconds": runtime,
         "include_holdout": holdout,

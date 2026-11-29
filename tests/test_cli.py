@@ -229,3 +229,10 @@ def test_evaluate_rejects_unknown_surface(synthetic_runs, capsys):
     with pytest.raises(SystemExit):
         evaluate.main([*map(str, dirs), "--surface", "vix"])
     assert "unknown surface" in capsys.readouterr().err
+
+
+def test_run_records_the_commit_at_launch(tmp_path, synthetic_data, monkeypatch):
+    commits = iter(["at-launch", "after-run"])
+    monkeypatch.setattr(run, "_git_commit", lambda: next(commits))
+    run_dir = run.main([str(_config(tmp_path, "toy")), "--runs-dir", str(tmp_path / "runs")])
+    assert json.loads((run_dir / "meta.json").read_text())["commit"] == "at-launch"
