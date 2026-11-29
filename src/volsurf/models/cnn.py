@@ -63,6 +63,8 @@ def make_cnn(
     name: str, head: str = "conv", channels: int = 16, memory=(), **trainer_kwargs
 ) -> TorchForecaster:
     """Surface CNN forecaster; ``trainer_kwargs`` go to ``TorchForecaster`` (lookback, seeds, ...)."""
+    if head != "conv" and trainer_kwargs.get("gate_experts"):
+        raise ValueError("the regime gate needs the conv head")
     in_channels = 2 + len(memory)
     return TorchForecaster(
         name,
