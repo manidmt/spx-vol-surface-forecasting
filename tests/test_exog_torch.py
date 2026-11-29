@@ -210,9 +210,9 @@ def test_ridge_grid_selects_and_reuses_seed_zero(synthetic_surface, exog, monkey
     train = model._train
     calls = []
 
-    def capture(inputs, targets, seed, n_tenors, n_moneyness, penalty):
-        net, epoch, loss = train(inputs, targets, seed, n_tenors, n_moneyness, penalty)
-        n_val = model._n_val(len(targets))
+    def capture(inputs, targets, seed, n_tenors, n_moneyness, penalty, n_val):
+        assert n_val == model._n_val(len(targets))
+        net, epoch, loss = train(inputs, targets, seed, n_tenors, n_moneyness, penalty, n_val)
         with torch.no_grad():
             plain_loss = torch.nn.functional.huber_loss(
                 net(*(t[-n_val:] for t in inputs)), targets[-n_val:], delta=model.huber_delta

@@ -1,0 +1,110 @@
+"""Pooled training of the Torch trainer on several stacked surfaces."""
+
+import numpy as np
+import pandas as pd
+import pytest
+from leakage import assert_no_leakage, leakage_dates
+
+from volsurf.models.cnn import make_cnn
+from volsurf.models.torch_base import split_surfaces
+from volsurf.protocol import walk_forward
+
+TEST_START = pd.Timestamp("2020-06-01")
+
+
+def tiny_cnn(**kwargs):
+    params = dict(seeds=1, epochs=3, patience=2, channels=4, device="cpu", deterministic=True)
+    return make_cnn("tiny", **{**params, **kwargs})
+
+
+def stack(*surfaces: pd.DataFrame, names=("spx", "ndx", "rut")) -> pd.DataFrame:
+    return pd.concat(surfaces, axis=1, keys=list(names[: len(surfaces)]), names=["surface"])
+
+
+def other_surface(surface: pd.DataFrame) -> pd.DataFrame:
+    """A second surface on the same dates with different dynamics."""
+    rng = np.random.default_rng(7)
+    steps = rng.normal(scale=0.3, size=surface.shape)
+    values = 25.0 + np.cumsum(steps, axis=0)
+    return pd.DataFrame(values, index=surface.index, columns=surface.columns)
+
+
+def test_split_surfaces(synthetic_surface):
+    assert split_surfaces(synthetic_surface)[0] is synthetic_surface
+    other = other_surface(synthetic_surface)
+    blocks = split_surfaces(stack(synthetic_surface, other))
+    assert len(blocks) == 2
+    pd.testing.assert_frame_equal(blocks[0], synthetic_surface)
+    pd.testing.assert_frame_equal(blocks[1], other)
+
+
+def test_split_surfaces_rejects_bad_stacks(synthetic_surface):
+    stacked = stack(synthetic_surface, other_surface(synthetic_surface))
+    with pytest.raises(ValueError, match="'surface'"):
+        split_surfaces(stacked.rename_axis(columns=["index", "tenor", "moneyness"]))
+    with pytest.raises(ValueError, match="same grid"):
+        split_surfaces(stacked.drop(columns=[("ndx", "30DAY", 80.0)]))
+    shuffled = stacked.iloc[:, np.r_[0, 63, 1:63, 64:126]]
+    with pytest.raises(ValueError, match="contiguous"):
+        split_surfaces(shuffled)
+
+
+def test_pooled_scaling_is_per_surface(synthetic_surface):
+    """An affine copy of a surface is standardised to the same pairs, so it gets the same forecast."""
+    history = synthetic_surface.iloc[:200]
+    model = tiny_cnn()
+    model.fit(stack(history, 2 * history + 5))
+    change = model.predict_change(stack(history, 2 * history + 5))
+    assert change.shape == (126,)
+    np.testing.assert_allclose(change[63:], 2 * change[:63], rtol=1e-4, atol=1e-6)
+    np.testing.assert_allclose(model.stats[1]["sd_y"], 2 * model.stats[0]["sd_y"], rtol=1e-5)
+    np.testing.assert_allclose(model.sd_y, model.stats[0]["sd_y"])
+
+
+def test_pooled_training_uses_every_surface(synthetic_surface, monkeypatch):
+    history = synthetic_surface.iloc[:200]
+    other = other_surface(history)
+    other.iloc[:60] = np.nan  # fewer pairs on the second surface
+    single = tiny_cnn()
+    single.fit(history)
+    pooled = tiny_cnn()
+    seen = []
+    train = pooled._train
+
+    def capture(inputs, targets, seed, n_tenors, n_moneyness, penalty, n_val):
+        seen.append((len(targets), n_val))
+        return train(inputs, targets, seed, n_tenors, n_moneyness, penalty, n_val)
+
+    monkeypatch.setattr(pooled, "_train", capture)
+    pooled.fit(stack(history, other))
+    n_first, n_second = pooled.fit_log[0]["n_pairs_by_surface"]
+    assert n_first == single.fit_log[0]["n_pairs"]
+    assert 0 < n_second < n_first
+    assert pooled.fit_log[0]["n_pairs"] == n_first + n_second
+    assert seen == [(n_first + n_second, pooled._n_val(n_first) + pooled._n_val(n_second))]
+    assert not np.allclose(pooled.predict_change(stack(history, other))[:63], single.predict_change(history))
+
+
+def test_pooled_rejects_mismatches(synthetic_surface):
+    history = synthetic_surface.iloc[:200]
+    stacked = stack(history, other_surface(history))
+    model = tiny_cnn()
+    model.fit(stacked)
+    with pytest.raises(ValueError, match="fitted on 2 surfaces"):
+        model.predict_change(history)
+    with pytest.raises(ValueError, match="exogenous"):
+        exog = pd.DataFrame({"z": np.arange(len(stacked), dtype=float)}, index=stacked.index)
+        tiny_cnn(n_exog=1).fit(stacked, exog)
+    short = other_surface(history)
+    short.iloc[:-22] = np.nan  # 16 pairs: too few for a validation split of 20
+    with pytest.raises(ValueError, match="usable training pairs"):
+        tiny_cnn().fit(stack(history, short))
+
+
+def test_pooled_walk_forward_has_no_leakage(synthetic_surface):
+    surface = synthetic_surface.loc[:"2020-08-31"]
+    stacked = stack(surface, other_surface(surface))
+    out = walk_forward(tiny_cnn(), stacked, TEST_START)
+    assert out.columns.equals(stacked.columns)
+    assert out.notna().any(axis=1).all()
+    assert_no_leakage(tiny_cnn, stacked, TEST_START, leakage_dates(stacked, TEST_START))
