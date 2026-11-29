@@ -7,6 +7,10 @@ n_moneyness)``; Keras' default is channels-last, ``(batch, time, tenor, moneynes
 
 Optional exogenous inputs (``n_exog > 0``) enter through ``ExogBranch``: a linear map of the
 scaled exogenous row of the window's last day, added to the network's output.
+
+A history may also stack several surfaces on the same grid under a leading ``surface`` column
+level (see ``split_surfaces``). The trainer then pools them: one set of networks is fitted on the
+pairs of every surface, each scaled with its own statistics, and every surface is forecast.
 """
 
 from collections.abc import Callable, Iterator
@@ -19,6 +23,25 @@ from torch import nn
 
 from volsurf.data import grid_shape
 from volsurf.models.base import Forecaster
+
+
+def split_surfaces(frame: pd.DataFrame) -> list[pd.DataFrame]:
+    """The surfaces stacked in ``frame``, in column order; ``[frame]`` for a single surface.
+
+    A stacked frame has three column levels, ``surface``, ``tenor`` and ``moneyness``, with every
+    surface on the same grid and its columns contiguous. ``ValueError`` otherwise.
+    """
+    if frame.columns.nlevels != 3:
+        return [frame]
+    if frame.columns.names[0] != "surface":
+        raise ValueError(f"a stacked surface needs a leading 'surface' level, got {frame.columns.names}")
+    names = list(frame.columns.get_level_values("surface").unique())
+    blocks = [frame.xs(name, axis=1, level="surface") for name in names]
+    if any(not block.columns.equals(blocks[0].columns) for block in blocks):
+        raise ValueError("every stacked surface must have the same grid")
+    if not pd.concat(blocks, axis=1, keys=names).columns.equals(frame.columns):
+        raise ValueError("the columns of each stacked surface must be contiguous")
+    return blocks
 
 
 def _check_memory(memory) -> tuple[int, ...]:
@@ -134,6 +157,12 @@ class TorchForecaster(Forecaster):
     branch weight norm for each seed. Exogenous settings require ``n_exog > 0`` when they
     differ from their defaults.
 
+    A stacked history (``split_surfaces``) pools its surfaces: each surface has its own scaling
+    statistics (fitted on its usable pairs) and its own early-stopping split (its last
+    ``val_frac`` of pairs, at least 20), and the networks train on the union of the training
+    splits, with no indicator of which surface a pair comes from. ``predict_change`` then
+    forecasts every surface, in column order. Pooling cannot be combined with exogenous inputs.
+
     Seed ``k`` (``0 <= k < seeds``) initialises and shuffles with ``torch.manual_seed(seed_offset +
     k)``, so ``seed_offset`` gives an independent set of seeds. ``train_window`` (rows) restricts
     every refit to the pairs whose window ends in the last ``train_window`` rows of the history
@@ -206,6 +235,8 @@ class TorchForecaster(Forecaster):
         self.sd_level: np.float32 | None = None
         self.sd_y: np.ndarray | None = None
         self.sd_memory: np.ndarray | None = None  # one scale per memory channel
+        # per-surface statistics (one entry per stacked surface); the attributes above are the first's
+        self.stats: list[dict] = []
         self.mu_z: np.ndarray | None = None  # exogenous centre and scale (n_exog > 0 only)
         self.sd_z: np.ndarray | None = None
 
@@ -223,48 +254,48 @@ class TorchForecaster(Forecaster):
         """
         refit = f"refit on history ending {history.index[-1].date()}" if len(history) else "refit"
         self._check_exog(history, exog)
+        blocks = split_surfaces(history)
+        if len(blocks) > 1 and self.n_exog:
+            raise ValueError(f"{self.name}: pooled surfaces cannot be combined with exogenous inputs")
         with _deterministic(self.deterministic):
-            n_tenors, n_moneyness = grid_shape(history)
-            levels = history.ffill().to_numpy(dtype=float).reshape(len(history), n_tenors, n_moneyness)
-            X = make_windows(levels, self.lookback, self.memory)
-            Y = history.diff().shift(-1).to_numpy(dtype=np.float32)
-            ok = np.isfinite(X).all(axis=(1, 2, 3, 4)) & np.isfinite(Y).all(axis=1)
-            if self.n_exog:
-                Z = exog.to_numpy(dtype=np.float32)
-                ok &= np.isfinite(Z).all(axis=1)
-            if self.train_window is not None:
-                ok[: max(len(ok) - self.train_window, 0)] = False
-            Xtr, Ytr = X[ok], Y[ok]
-            n_val = self._n_val(len(Xtr))
-            if len(Xtr) - n_val < 1:
-                raise ValueError(
-                    f"{self.name}: {refit}: {len(Xtr)} usable training pairs (lookback {self.lookback}) "
-                    f"cannot fill a training split and a validation split of {n_val}"
-                )
+            n_tenors, n_moneyness = grid_shape(blocks[0])
+            pairs, self.stats = [], []
+            for block in blocks:
+                levels = block.ffill().to_numpy(dtype=float).reshape(len(block), n_tenors, n_moneyness)
+                X = make_windows(levels, self.lookback, self.memory)
+                Y = block.diff().shift(-1).to_numpy(dtype=np.float32)
+                ok = np.isfinite(X).all(axis=(1, 2, 3, 4)) & np.isfinite(Y).all(axis=1)
+                if self.n_exog:
+                    Z = exog.to_numpy(dtype=np.float32)
+                    ok &= np.isfinite(Z).all(axis=1)
+                if self.train_window is not None:
+                    ok[: max(len(ok) - self.train_window, 0)] = False
+                Xtr, Ytr = X[ok], Y[ok]
+                n_val = self._n_val(len(Xtr))
+                if len(Xtr) - n_val < 1:
+                    raise ValueError(
+                        f"{self.name}: {refit}: {len(Xtr)} usable training pairs (lookback {self.lookback}) "
+                        f"cannot fill a training split and a validation split of {n_val}"
+                    )
+                stats = self._fit_stats(Xtr, Ytr, block.columns, refit)
+                self.stats.append(stats)
+                scaled = (self._scale_array(Xtr, stats), Ytr / stats["sd_y"])
+                pairs.append((*scaled, n_val))
+                Ztr = Z[ok] if self.n_exog else None  # single surface only
+            first = self.stats[0]
+            self.sd_change, self.mu_level = first["sd_change"], first["mu_level"]
+            self.sd_level, self.sd_y, self.sd_memory = first["sd_level"], first["sd_y"], first["sd_memory"]
 
-            # scaling fitted on the training rows only; each target point by its own std
-            # (short tenors move about four times more than long ones)
-            self.sd_change = Xtr[:, 0].std()
-            self.mu_level, self.sd_level = Xtr[:, 1].mean(), Xtr[:, 1].std()
-            self.sd_y = Ytr.std(axis=0)
-            flat = ~(self.sd_y > 0)
-            if flat.any():
-                raise ValueError(
-                    f"{self.name}: {refit}: the target change has zero standard deviation "
-                    f"at {list(history.columns[flat])}"
-                )
-            self.sd_memory = Xtr[:, 2:].std(axis=(0, 2, 3, 4))
-            if not (self.sd_memory > 0).all():
-                raise ValueError(f"{self.name}: {refit}: a memory channel has zero standard deviation")
-            if not (self.sd_change > 0 and self.sd_level > 0):
-                raise ValueError(
-                    f"{self.name}: {refit}: zero standard deviation of the input changes "
-                    f"({self.sd_change}) or levels ({self.sd_level})"
-                )
+            # training splits of every surface first, then their validation splits
+            def stack(arrays: list[np.ndarray]) -> torch.Tensor:
+                head = [a[:-n] for a, (_, _, n) in zip(arrays, pairs, strict=True)]
+                tail = [a[-n:] for a, (_, _, n) in zip(arrays, pairs, strict=True)]
+                return torch.tensor(np.concatenate(head + tail), device=self.device)
 
-            inputs = [self._scale(Xtr)]
+            inputs = [stack([x for x, _, _ in pairs])]
+            Y_scaled = stack([y for _, y, _ in pairs])
+            n_val = sum(n for _, _, n in pairs)
             if self.n_exog:
-                Ztr = Z[ok]
                 self.sd_z = Ztr.std(axis=0)
                 if self.exog_scaling == "robust":
                     self.mu_z = np.median(Ztr, axis=0)
@@ -275,7 +306,6 @@ class TorchForecaster(Forecaster):
                     self.mu_z = Ztr.mean(axis=0)
                 self.sd_z[self.sd_z == 0] = 1.0  # a constant column, e.g. no event in the window
                 inputs.append(self._scale_exog(Ztr))
-            Y_scaled = torch.tensor(Ytr / self.sd_y, device=self.device)
             self.nets, epochs = [], []
             penalties = self.exog_l2 if isinstance(self.exog_l2, list) else [self.exog_l2]
             chosen = penalties[0]
@@ -285,7 +315,7 @@ class TorchForecaster(Forecaster):
                     best_key = (np.inf, 0.0)
                     for penalty in penalties:
                         candidate, candidate_epoch, val = self._train(
-                            inputs, Y_scaled, seed, n_tenors, n_moneyness, penalty
+                            inputs, Y_scaled, seed, n_tenors, n_moneyness, penalty, n_val
                         )
                         val_losses.append(val)
                         key = (val, -penalty)
@@ -294,10 +324,14 @@ class TorchForecaster(Forecaster):
                             net, last_epoch, chosen = candidate, candidate_epoch, penalty
                         del candidate
                 else:
-                    net, last_epoch, _ = self._train(inputs, Y_scaled, seed, n_tenors, n_moneyness, chosen)
+                    net, last_epoch, _ = self._train(
+                        inputs, Y_scaled, seed, n_tenors, n_moneyness, chosen, n_val
+                    )
                 self.nets.append(net)
                 epochs.append(last_epoch)
-            log = {"refit": history.index[-1], "epochs": epochs, "n_pairs": len(Xtr)}
+            log = {"refit": history.index[-1], "epochs": epochs, "n_pairs": len(Y_scaled)}
+            if len(blocks) > 1:
+                log["n_pairs_by_surface"] = [len(y) for _, y, _ in pairs]
             if self.n_exog:
                 log.update(
                     exog_l2=chosen,
@@ -307,25 +341,35 @@ class TorchForecaster(Forecaster):
         self.fit_log.append(log)
 
     def predict_change(self, history: pd.DataFrame, exog: pd.DataFrame | None = None) -> np.ndarray:
-        """Mean forecast of the seed networks from the window (and exogenous row) of the last day."""
+        """Mean forecast of the seed networks from the window (and exogenous row) of the last day.
+
+        For a stacked history, the forecasts of every surface, concatenated in column order.
+        """
         if not self.nets:
             raise RuntimeError("fit must be called before predict_change")
         self._check_exog(history, exog)
+        blocks = split_surfaces(history)
+        if len(blocks) != len(self.stats):
+            raise ValueError(f"{self.name}: fitted on {len(self.stats)} surfaces, got {len(blocks)}")
         with _deterministic(self.deterministic):
-            n_tenors, n_moneyness = grid_shape(history)
-            # lookback changes need one extra day; memory channels need their own span
-            recent = history.ffill().iloc[-memory_rows(self.lookback, self.memory) :]
-            levels = recent.to_numpy(dtype=float).reshape(len(recent), n_tenors, n_moneyness)
-            inputs = [self._scale(make_windows(levels, self.lookback, self.memory)[-1:])]
-            if self.n_exog:
-                Z = exog.iloc[-1:].to_numpy(dtype=np.float32)
-                if self.exog_clip is not None and not np.isfinite(Z).all():
-                    return np.full(n_tenors * n_moneyness, np.nan, dtype=np.float32)
-                inputs.append(self._scale_exog(Z))
-            # torch.no_grad() ≈ model.predict: no gradients are recorded
-            with torch.no_grad():
-                out = [net(*inputs).cpu().numpy() * self.sd_y for net in self.nets]
-        return np.mean(out, axis=0)[0]
+            n_tenors, n_moneyness = grid_shape(blocks[0])
+            forecasts = []
+            for block, stats in zip(blocks, self.stats, strict=True):
+                # lookback changes need one extra day; memory channels need their own span
+                recent = block.ffill().iloc[-memory_rows(self.lookback, self.memory) :]
+                levels = recent.to_numpy(dtype=float).reshape(len(recent), n_tenors, n_moneyness)
+                window = self._scale_array(make_windows(levels, self.lookback, self.memory)[-1:], stats)
+                inputs = [torch.tensor(window, device=self.device)]
+                if self.n_exog:
+                    Z = exog.iloc[-1:].to_numpy(dtype=np.float32)
+                    if self.exog_clip is not None and not np.isfinite(Z).all():
+                        return np.full(n_tenors * n_moneyness, np.nan, dtype=np.float32)
+                    inputs.append(self._scale_exog(Z))
+                # torch.no_grad() ≈ model.predict: no gradients are recorded
+                with torch.no_grad():
+                    out = [net(*inputs).cpu().numpy() * stats["sd_y"] for net in self.nets]
+                forecasts.append(np.mean(out, axis=0)[0])
+        return np.concatenate(forecasts)
 
     def _check_exog(self, history: pd.DataFrame, exog: pd.DataFrame | None) -> None:
         """``ValueError`` unless ``exog`` matches ``n_exog`` (columns) and ``history`` (dates)."""
@@ -349,14 +393,43 @@ class TorchForecaster(Forecaster):
         """Size of the early-stopping split: the last ``val_frac`` of the pairs, at least 20."""
         return max(int(self.val_frac * n_pairs), 20)
 
-    def _scale(self, X: np.ndarray) -> torch.Tensor:
-        """Change and memory channels divided by their std, level standardised; on the device."""
+    def _fit_stats(self, Xtr: np.ndarray, Ytr: np.ndarray, columns: pd.Index, refit: str) -> dict:
+        """Scaling statistics of one surface's training pairs; ``ValueError`` if one is zero."""
+        # each target point by its own std (short tenors move about four times more than long ones)
+        stats = {
+            "sd_change": Xtr[:, 0].std(),
+            "mu_level": Xtr[:, 1].mean(),
+            "sd_level": Xtr[:, 1].std(),
+            "sd_y": Ytr.std(axis=0),
+            "sd_memory": Xtr[:, 2:].std(axis=(0, 2, 3, 4)),
+        }
+        flat = ~(stats["sd_y"] > 0)
+        if flat.any():
+            raise ValueError(
+                f"{self.name}: {refit}: the target change has zero standard deviation "
+                f"at {list(columns[flat])}"
+            )
+        if not (stats["sd_memory"] > 0).all():
+            raise ValueError(f"{self.name}: {refit}: a memory channel has zero standard deviation")
+        if not (stats["sd_change"] > 0 and stats["sd_level"] > 0):
+            raise ValueError(
+                f"{self.name}: {refit}: zero standard deviation of the input changes "
+                f"({stats['sd_change']}) or levels ({stats['sd_level']})"
+            )
+        return stats
+
+    def _scale_array(self, X: np.ndarray, stats: dict) -> np.ndarray:
+        """Change and memory channels divided by their std, level standardised."""
         X = X.copy()
-        X[:, 0] /= self.sd_change
-        X[:, 1] = (X[:, 1] - self.mu_level) / self.sd_level
-        for k, sd in enumerate(self.sd_memory):
+        X[:, 0] /= stats["sd_change"]
+        X[:, 1] = (X[:, 1] - stats["mu_level"]) / stats["sd_level"]
+        for k, sd in enumerate(stats["sd_memory"]):
             X[:, 2 + k] /= sd
-        return torch.tensor(X, device=self.device)
+        return X
+
+    def _scale(self, X: np.ndarray) -> torch.Tensor:
+        """``X`` scaled with the first surface's statistics, on the device."""
+        return torch.tensor(self._scale_array(X, self.stats[0]), device=self.device)
 
     def _train(
         self,
@@ -366,15 +439,17 @@ class TorchForecaster(Forecaster):
         n_tenors: int,
         n_moneyness: int,
         exog_l2: float,
+        n_val: int | None = None,
     ) -> tuple[nn.Module, int, float]:
         """Train one seed and return its best network, last epoch and best plain Huber loss.
 
         ``inputs`` holds the scaled windows and, with exogenous inputs, the scaled exogenous rows,
-        row-aligned with ``Y``; the network receives them as positional arguments.
+        row-aligned with ``Y``; the network receives them as positional arguments. The last
+        ``n_val`` rows (by default ``_n_val(len(Y))``) are the early-stopping split.
         """
         # PyTorch has no model.fit(): the loop below is what Keras' fit() does internally
         torch.manual_seed(self.seed_offset + seed)  # ≈ keras.utils.set_random_seed: init and shuffling
-        n_val = self._n_val(len(Y))
+        n_val = self._n_val(len(Y)) if n_val is None else n_val
         train_inputs, val_inputs = [t[:-n_val] for t in inputs], [t[-n_val:] for t in inputs]
         Y_train, Y_val = Y[:-n_val], Y[-n_val:]
         net = self.net_factory(n_tenors, n_moneyness)

@@ -2,6 +2,11 @@
 
 The config's optional ``surface`` key names the surface to forecast (see ``volsurf.data.SURFACES``;
 default ``spx_v1``). It is recorded in ``meta.json``.
+
+A neural config may instead give ``pool``, a list of two or more surfaces on the same calendar:
+one network is trained on all of them (``volsurf.models.torch_base.split_surfaces``) and the run
+is saved once per surface, as ``NAME_SURFACE``, each with its own ``surface`` and the ``pool`` in
+``meta.json``.
 """
 
 import argparse
@@ -19,7 +24,7 @@ import pandas as pd
 from volsurf.data import DEFAULT_SURFACE, load_surface, surface_file
 from volsurf.ensemble import average_runs
 from volsurf.io import save_run, validate_run_name
-from volsurf.models import EXOG_KINDS, build_model
+from volsurf.models import EXOG_KINDS, NEURAL_KINDS, build_model
 from volsurf.protocol import walk_forward
 
 
@@ -99,8 +104,44 @@ def _split_exog(kind: str, params: dict) -> tuple[list[str] | None, dict]:
     return blocks, params
 
 
-def main(argv: list[str] | None = None) -> Path:
-    """Walk-forward a configured model over the surface and save the run; returns its directory."""
+def _check_pool(config: dict) -> list[str] | None:
+    """The config's ``pool`` of surface names, or None; ``ValueError`` if it cannot be pooled."""
+    if "pool" not in config:
+        return None
+    pool = config["pool"]
+    if "surface" in config:
+        raise ValueError("give either surface or pool, not both")
+    if config["kind"] not in NEURAL_KINDS:
+        kinds = ", ".join(NEURAL_KINDS)
+        raise ValueError(f"pool is only supported by the kinds {kinds}, not {config['kind']!r}")
+    if not (isinstance(pool, list) and len(pool) >= 2 and all(isinstance(n, str) for n in pool)):
+        raise ValueError(f"pool must be a list of two or more surface names, got {pool!r}")
+    if len(set(pool)) != len(pool):
+        raise ValueError(f"pool has repeated surfaces: {pool}")
+    if "exog" in config.get("params", {}):
+        raise ValueError("pool cannot be combined with exog")
+    for name in pool:
+        surface_file(name)
+    return pool
+
+
+def load_pool(pool: list[str], include_holdout: bool = False) -> pd.DataFrame:
+    """The surfaces in ``pool`` side by side under a leading ``surface`` column level.
+
+    ``ValueError`` unless they all have the same dates.
+    """
+    surfaces = [load_surface(surface_file(name), include_holdout=include_holdout) for name in pool]
+    for name, surface in zip(pool, surfaces, strict=True):
+        if not surface.index.equals(surfaces[0].index):
+            raise ValueError(f"surface {name!r} is not on the calendar of {pool[0]!r}")
+    return pd.concat(surfaces, axis=1, keys=pool, names=["surface"])
+
+
+def main(argv: list[str] | None = None) -> Path | list[Path]:
+    """Walk-forward a configured model over the surface and save the run; returns its directory.
+
+    A pooled config returns the directories of its runs, one per surface, in ``pool`` order.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     parser.add_argument("--runs-dir", type=Path, default=Path("runs"))
@@ -115,6 +156,11 @@ def main(argv: list[str] | None = None) -> Path:
         parser.error(str(err))
     params = config.get("params", {})
     surface_name = config.get("surface", DEFAULT_SURFACE)
+    try:
+        pool = _check_pool(config)
+        names = [validate_run_name(f"{name}_{s}") for s in pool] if pool else [name]
+    except ValueError as err:
+        parser.error(str(err))
     commit = _git_commit()  # read at launch: the tree may move on during a long run
     start = time.perf_counter()
     if config["kind"] == "ensemble":
@@ -132,10 +178,12 @@ def main(argv: list[str] | None = None) -> Path:
         blocks, params = _split_exog(config["kind"], params)
         holdout = args.holdout
         try:
-            path = surface_file(surface_name)
+            if pool:
+                surface = load_pool(pool, holdout)
+            else:
+                surface = load_surface(surface_file(surface_name), include_holdout=holdout)
         except ValueError as err:
             parser.error(str(err))
-        surface = load_surface(path, include_holdout=holdout)
         exog, extra = None, {}
         if blocks is not None:
             # imported here so that runs without exogenous inputs do not need the features module
@@ -159,11 +207,18 @@ def main(argv: list[str] | None = None) -> Path:
         **extra,
     }
     json.dumps(meta)  # fail before touching the run directory if not serialisable
-    if (args.runs_dir / name).exists():
-        print(f"Overwriting existing run {args.runs_dir / name}")
-    run_dir = publish_run(args.runs_dir, name, preds, {"source": source}, meta)
-    print(run_dir)
-    return run_dir
+    outputs = (
+        [(run, preds[s], {**meta, "surface": s, "pool": pool}) for run, s in zip(names, pool, strict=True)]
+        if pool
+        else [(name, preds, meta)]
+    )
+    run_dirs = []
+    for run_name, run_preds, run_meta in outputs:
+        if (args.runs_dir / run_name).exists():
+            print(f"Overwriting existing run {args.runs_dir / run_name}")
+        run_dirs.append(publish_run(args.runs_dir, run_name, run_preds, {"source": source}, run_meta))
+        print(run_dirs[-1])
+    return run_dirs if pool else run_dirs[0]
 
 
 if __name__ == "__main__":
