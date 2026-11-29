@@ -189,3 +189,19 @@ def test_run_rejects_pools_on_different_calendars(tmp_path, monkeypatch, synthet
     with pytest.raises(SystemExit):
         run.main([_write(tmp_path, 'name = "p"\npool = ["spx_v2", "ndx_v2"]\n'), "--runs-dir", str(tmp_path)])
     assert "calendar" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("model", ["cnn_conv_head", "convlstm"])
+def test_pooled_configs_change_only_the_surfaces(model):
+    """The pooled configs keep the frozen long-sample model and only pool the three surfaces."""
+    import tomllib
+    from pathlib import Path
+
+    configs = Path(__file__).resolve().parents[1] / "configs"
+    long = tomllib.loads((configs / "long" / f"{model}.toml").read_text())
+    pooled = tomllib.loads((configs / "pooled" / f"{model}_pooled.toml").read_text())
+    assert pooled.pop("pool") == ["spx_v2", "ndx_v2", "rut_v2"]
+    assert pooled.pop("name") == f"{model}_pooled" and pooled.pop("test_start") == "2013-01-01"
+    for key in ("name", "surface", "test_start"):
+        long.pop(key)
+    assert pooled == long
