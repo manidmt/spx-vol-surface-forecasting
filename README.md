@@ -302,6 +302,26 @@ coincide until 2015). On 2015-2026 (2,956 days) the rolling CNN is 0.4 % better 
 twin (DM p = 0.21) and the rolling ConvLSTM 0.2 % worse (p = 0.27): no evidence that the oldest data
 help or hurt.
 
+**Pooled training on the three indices** (pre-registered). One network trained on the pairs of SPX,
+NDX and RUT together, about 2.3 times the training pairs of the SPX alone. Each index keeps its own
+scaling and early-stopping split, and nothing tells the network which index a pair comes from. Same
+frozen hyperparameters and seeds as the single-index runs, test from 2013 (one walk-forward
+forecasts all three indices, `configs/pooled/`). Against the single-index network on the same days
+(DM, absolute loss):
+
+| Index (days) | CNN: pooled vs single, DM p | ConvLSTM | Pooled vs persistence: CNN, ConvLSTM |
+|---|---|---|---|
+| SPX (3,333) | +0.12 %, 0.67 | +0.20 %, 0.15 | −1.1 %, −1.0 % (DM p ≤ 0.004) |
+| NDX (3,053) | +0.11 %, 0.53 | +0.00 %, 1.00 | −1.3 %, −1.2 % (p ≤ 0.001) |
+| RUT (3,458) | +0.19 %, 0.44 | −0.07 %, 0.61 | −0.8 %, −1.0 % (p ≤ 0.02) |
+
+- No difference on any index. All six are the size of the seed noise: retraining the SPX networks
+  with seeds 5-9 moves them by 0.08 % (CNN) and 0.04 % (ConvLSTM) on the same days.
+- The pooled networks still beat persistence about as much as the single-index ones did. The
+  pooled ConvLSTM is 0.4 % better than the AR(1) on the SPX (p = 0.30).
+- With 2.3 times the data and no change, sample size does not limit these networks. The ceiling of
+  about 1 % over persistence comes from the information in the last five surfaces.
+
 ## Repository layout
 
 ```
@@ -355,7 +375,9 @@ commit, runtime, epochs per refit); a rerun replaces the previous run only once 
 grid point, R² OOS and Diebold-Mariano tests against persistence and, with `--reference NAME`,
 against that run as well. A config's `surface` key picks the surface to forecast; `evaluate` and
 `diagnose` take `--surface` to match it, `--start`/`--end` to evaluate a sub-period of the saved
-forecasts, and `--exclude-flat` to leave out days that touch a flat-extrapolated point.
+forecasts, and `--exclude-flat` to leave out days that touch a flat-extrapolated point. A neural
+config can instead give `pool`, a list of surfaces on the same calendar: one network is trained on
+all of them and the run is saved once per surface, as `NAME_SURFACE`.
 Dates from 2026-10-08 onwards are a clean hold-out: both commands drop them unless `--holdout` is
 passed.
 
