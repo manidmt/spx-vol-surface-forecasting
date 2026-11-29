@@ -48,9 +48,13 @@ class SurfaceCNN(nn.Module):
         nn.init.zeros_(self.head.weight)
         nn.init.zeros_(self.head.bias)
 
+    def features(self, x: torch.Tensor) -> torch.Tensor:
+        """The feature map before the head, ``(batch, channels, n_tenors, n_moneyness)``."""
+        return self.conv(x).mean(dim=2)  # average over the time axis
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Map ``(batch, 2, lookback, n_tenors, n_moneyness)`` to ``(batch, n_tenors * n_moneyness)``."""
-        h = self.conv(x).mean(dim=2)  # average over the time axis -> (batch, channels, tenor, moneyness)
+        h = self.features(x)
         # flatten(1) ≈ keras Flatten: keeps the batch axis, merges the rest
         return self.head(h).flatten(1) if self.head_type == "conv" else self.head(h.flatten(1))
 
