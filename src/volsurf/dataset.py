@@ -31,12 +31,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from volsurf.data import HOLDOUT_START, drop_holdout
+from volsurf.data import HOLDOUT_START, PROCESSED, SURFACES, drop_holdout, flat_mask_file
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "data" / "raw" / "bloomberg"
 VISIT2 = RAW / "visita2_2026-11-28" / "parsed"
-PROCESSED = ROOT / "data" / "processed"
 
 TENORS = ["30DAY", "60DAY", "3MTH", "6MTH", "12MTH", "18MTH", "24MTH"]
 MONEYNESS = [80.0, 90.0, 95.0, 97.5, 100.0, 102.5, 105.0, 110.0, 120.0]
@@ -205,11 +204,11 @@ def build(index: str) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def surface_path(index: str) -> Path:
-    return PROCESSED / f"surface_v2_{index}.pkl"
+    return SURFACES[f"{index}_v2"]
 
 
 def flat_mask_path(index: str) -> Path:
-    return PROCESSED / f"surface_v2_{index}_flat.pkl"
+    return flat_mask_file(f"{index}_v2")
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -1,0 +1,6 @@
+name = "convlstm_long_10seeds"
+kind = "ensemble"
+surface = "spx_v2"
+
+[params]
+members = ["convlstm_long", "convlstm_long_s5"]

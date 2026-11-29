@@ -96,3 +96,47 @@ def test_fit_rejects_flat_target_point(synthetic_surface):
     ):
         _small_trainer(factory).fit(history)
     assert factory.calls == 0
+
+
+def test_seed_offset_changes_the_seeds(synthetic_surface):
+    history = synthetic_surface.iloc[:200]
+
+    def forecast(offset: int) -> np.ndarray:
+        model = make_cnn("t", seeds=2, epochs=3, patience=2, channels=4, device="cpu", seed_offset=offset)
+        model.fit(history)
+        return model.predict_change(history)
+
+    np.testing.assert_array_equal(forecast(0), forecast(0))
+    assert not np.allclose(forecast(0), forecast(1))
+    # seed 1 of offset 0 is seed 0 of offset 1: one-seed models with those seeds agree
+    one = make_cnn("t", seeds=1, epochs=3, patience=2, channels=4, device="cpu", seed_offset=1)
+    one.fit(history)
+    two = make_cnn("t", seeds=2, epochs=3, patience=2, channels=4, device="cpu")
+    two.fit(history)
+    np.testing.assert_allclose(
+        one.nets[0](one._scale(np.zeros((1, 2, 5, 7, 9), dtype=np.float32))).detach().numpy() * one.sd_y,
+        two.nets[1](two._scale(np.zeros((1, 2, 5, 7, 9), dtype=np.float32))).detach().numpy() * two.sd_y,
+        rtol=1e-5,
+        atol=1e-6,
+    )
+
+
+def test_train_window_uses_only_the_last_rows(synthetic_surface):
+    history = synthetic_surface.iloc[:300]
+    full = _small_trainer(CountingFactory())
+    full.fit(history)
+    windowed = TorchForecaster(
+        "small", CountingFactory(), lookback=2, seeds=1, epochs=2, patience=1, device="cpu", train_window=100
+    )
+    windowed.fit(history)
+    assert windowed.fit_log[0]["n_pairs"] == 99  # the last row has no next day
+    assert full.fit_log[0]["n_pairs"] == 300 - 3  # rows 2 .. 298
+    # the scaling statistics come from the window only
+    recent = history.iloc[-101:].diff().shift(-1).to_numpy()[1:-1]
+    np.testing.assert_allclose(windowed.sd_y, recent.std(axis=0), rtol=1e-4)
+
+
+@pytest.mark.parametrize("kwargs", [{"seed_offset": -1}, {"seed_offset": 1.5}, {"train_window": 0}])
+def test_rejects_bad_seed_offset_and_window(kwargs):
+    with pytest.raises(ValueError):
+        TorchForecaster("x", CountingFactory(), **kwargs)

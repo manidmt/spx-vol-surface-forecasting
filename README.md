@@ -234,6 +234,74 @@ ensemble of round 1.
   variance of the loss differential) but loses 0.6 % of MAE; adding the two ridge-exogenous networks to
   the ensemble changes nothing.
 
+**Long sample, 2005-2026** (pre-registered before its runs; the hold-out from 2026-10-08 untouched).
+A second Bloomberg download extends the SPX surface back to 2005 (`python -m volsurf.dataset`,
+surface `spx_v2`; identical to the first dataset from 2019). The 30-day 80 % point is set to NaN
+when Bloomberg extrapolates it flat (an exact copy of the 90 % point: 334 days in 2005, 2013 and
+2014); flat-extrapolated points elsewhere are kept and flagged. The four models of round 1 with the
+same hyperparameters, now trained on an expanding window from 2005 and tested from 2008. One
+walk-forward per model gives both windows: with an expanding window and monthly refits, its
+2021-2026 forecasts are those of a run that starts testing in 2021. Holm over the three models
+against persistence:
+
+| Window | Model | MAE vs persistence | CW p (Holm) | DM p, abs. (Holm) | Days for 1 % at 80 % power |
+|---|---|---|---|---|---|
+| 2008-2026 (4,575 days) | AR(1) Huber, 252 days | −0.50 % | < 0.001 (< 0.001) | 0.071 (0.071) | 2,801 |
+| | CNN | −0.83 % | < 0.001 (< 0.001) | 0.030 (0.061) | 5,318 |
+| | ConvLSTM | **−1.17 %** | < 0.001 (< 0.001) | **< 0.001 (< 0.001)** | 2,508 |
+| 2021-2026 (1,444 days) | AR(1) Huber, 252 days | −0.57 % | 0.003 (0.006) | 0.215 (0.215) | 2,387 |
+| | CNN | −1.59 % | 0.008 (0.008) | 0.012 (0.024) | 4,538 |
+| | ConvLSTM | −1.57 % | < 0.001 (0.002) | 0.002 (0.006) | 2,971 |
+
+Persistence MAE: 0.549 over 2008-2026, 0.460 over 2021-2026 (as before).
+
+- **With enough test days the ConvLSTM is more accurate than persistence**, not only better under
+  the nested-model test: −1.2 % over 18.8 years, Diebold-Mariano p < 0.001 after Holm, with 4,575
+  days against the 2,508 needed for a 1 % gain. The CNN and the AR(1) beat persistence under
+  Clark-West but not under Diebold-Mariano after Holm.
+- The ConvLSTM also beats the AR(1) (−0.7 %, DM p = 0.019); the CNN does not (−0.3 %, p = 0.37), and
+  the ConvLSTM against the CNN is −0.3 % (p = 0.21).
+- More history helps the CNN on 2021-2026: −1.6 % against −1.1 % when trained from 2019 (−0.5 %
+  between the two, DM p = 0.23, CW p = 0.004). The ConvLSTM barely changes (−1.6 % against −1.5 %).
+  Both become significant against persistence after Holm on 2021-2026, which they were not before.
+- The gain is spread over the term structure (ConvLSTM: −1.7 % at 30 days to −0.7 % at 24 months),
+  grows with the ex-ante vol state (ConvLSTM: −0.3 %, −0.9 % and −1.8 % by tercile) and is negative
+  in few years (ConvLSTM: worse than persistence only in 2010, 2013 and 2016, by at most 0.7 %).
+- Robust to leaving out 2008-2009 (from 2010: CNN −1.1 %, ConvLSTM −1.1 %, both DM p ≤ 0.002 after
+  Holm) and to leaving out every day that touches a flat-extrapolated point (3,999 days: −0.8 % and
+  −1.2 %, the ConvLSTM DM p < 0.001).
+
+**Follow-ups on the long sample** (pre-registered while the long runs were still training).
+
+*Other indices.* The same four models, unchanged, on the Nasdaq-100 (`ndx_v2`) and Russell 2000
+(`rut_v2`) surfaces from the same download. Their grids are complete only from 2011, so the test
+starts in 2013 (2011-2012 as the first training sample, as 2019-2020 was for the SPX). Holm over the
+three models within each index:
+
+| Index (days, persistence MAE) | AR(1): MAE vs pers., DM p (Holm) | CNN | ConvLSTM |
+|---|---|---|---|
+| SPX 2013-2026 (3,316, 0.48) | −0.6 %, 0.056 | −1.2 %, 0.008 | −1.2 %, < 0.001 |
+| NDX 2013-2026 (2,937, 0.58) | −0.8 %, 0.011 | −1.3 %, < 0.001 | −1.0 %, < 0.001 |
+| RUT 2013-2026 (3,456, 0.52) | −0.4 %, 0.18 | −1.0 %, 0.002 | −0.9 %, 0.002 |
+
+- The gain of the networks replicates on both indices with hyperparameters chosen on the SPX:
+  1.0-1.3 % of MAE, significant under Diebold-Mariano after Holm (and under Clark-West, p < 0.01).
+  As on the SPX it is largest at 30 days and in the most volatile tercile.
+- Under squared loss the AR(1) does better than the networks on NDX (R² OOS 0.055 against 0.027 and
+  0.012): the networks are trained with a Huber loss and win on absolute errors.
+
+*Seed noise.* The long CNN retrained with seeds 5-9 instead of 0-4: −0.9 % against persistence on
+2008-2026 (−0.8 % before) and −1.5 % on 2021-2026 (−1.6 %); the two runs differ by 0.07 %
+(DM p = 0.51). The same check on the ConvLSTM: −1.1 % on 2008-2026 (−1.2 % before, DM p < 0.001
+against persistence for both) and −1.7 % on 2021-2026 (−1.6 %); the two runs differ by 0.1 %, which is
+detectable (DM p = 0.019) because their forecasts are so close. Run-to-run noise is about a tenth of
+the gain; averaging the two runs (10 seeds) gives −0.9 % (CNN) and −1.1 % (ConvLSTM) on 2008-2026.
+
+*Rolling 10-year window.* Training on the last 2,520 days instead of an expanding window (the two
+coincide until 2015). On 2015-2026 (2,956 days) the rolling CNN is 0.4 % better than its expanding
+twin (DM p = 0.21) and the rolling ConvLSTM 0.2 % worse (p = 0.27): no evidence that the oldest data
+help or hurt.
+
 ## Repository layout
 
 ```
@@ -252,7 +320,8 @@ uv.lock
 Every model runs under one walk-forward protocol, implemented once in `src/volsurf/`:
 
 ```
-data.py            load the clean surface; drop the hold-out period unless asked
+data.py            named surfaces (spx_v1, spx_v2, ndx_v2, rut_v2); drop the hold-out unless asked
+dataset.py         build the version-2 surfaces from the raw Bloomberg files (cleaning rules)
 protocol.py        monthly refit schedule and the walk-forward runner
 models/base.py     Forecaster interface: fit(history) and predict_change(history)
 models/baselines.py  persistence and per-point AR(1) with Huber loss
@@ -284,7 +353,9 @@ Each run saves its predictions (`predictions.parquet`), a copy of its config and
 commit, runtime, epochs per refit); a rerun replaces the previous run only once it is complete.
 `evaluate` compares any set of runs on the days they all cover: MAE and RMSE overall, by tenor and by
 grid point, R² OOS and Diebold-Mariano tests against persistence and, with `--reference NAME`,
-against that run as well.
+against that run as well. A config's `surface` key picks the surface to forecast; `evaluate` and
+`diagnose` take `--surface` to match it, `--start`/`--end` to evaluate a sub-period of the saved
+forecasts, and `--exclude-flat` to leave out days that touch a flat-extrapolated point.
 Dates from 2026-10-08 onwards are a clean hold-out: both commands drop them unless `--holdout` is
 passed.
 
@@ -306,8 +377,18 @@ data/raw/bloomberg/
 ├── series/series_px_last_long.csv
 ├── fx/fx_smile_long.csv
 ├── ivol_etf/ivol30d_atm_long.csv
-└── macro/eco_cpi_nfp.csv
+├── macro/eco_cpi_nfp.csv
+└── visita2_2026-11-28/parsed/           # second download (2005-2018 SPX, NDX, RUT, hold-out)
+    ├── ovdv_2005_2018_<tenor>.csv
+    ├── ovdv_holdout_<tenor>.csv
+    ├── new_NDX_<tenor>.csv
+    └── new_RUT_<tenor>.csv
 ```
+
+`python -m volsurf.dataset` builds the version-2 surfaces (`surface_v2_{spx,ndx,rut}.pkl`, with a
+`_flat.pkl` mask of flat-extrapolated points) in `data/processed/`; configs select one with
+`surface = "spx_v2"` (default `spx_v1`, the 2019-2026 SPX surface). NDX and RUT files carry an
+extra `ticker` column.
 
 Each `SPX_IMPVOL_<tenor>.csv` is a daily table (2019-01-02 onwards) with a `date` column and
 one column per moneyness level named `<tenor>_IMPVOL_<m>%MNY_DF`, exactly as Bloomberg returns

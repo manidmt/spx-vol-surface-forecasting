@@ -1,0 +1,6 @@
+name = "cnn_conv_head_long_10seeds"
+kind = "ensemble"
+surface = "spx_v2"
+
+[params]
+members = ["cnn_conv_head_long", "cnn_conv_head_long_s5"]

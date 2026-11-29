@@ -83,7 +83,8 @@ def giacomini_white(
     before the forecast of ``t`` (the caller lags it). With ``d_t`` the loss differential,
     ``Z_t = h_t d_t`` and the statistic is ``n Z̄ᵀ S⁻¹ Z̄`` with a Newey-West ``S``, χ²(q) under the
     null of equal conditional predictive ability. Days with a missing instrument are dropped.
-    A constant alone reproduces the squared Diebold-Mariano statistic.
+    A constant alone reproduces the squared Diebold-Mariano statistic. If the covariance matrix
+    is singular (e.g. identical forecasts) the statistic and p are NaN.
     """
     d = loss_differential(e_ref, e, loss)
     h = instruments.reindex(d.index)
@@ -92,7 +93,10 @@ def giacomini_white(
     n, q = z.shape
     zbar = z.mean(axis=0)
     s = _newey_west_matrix(z, maxlags)
-    w = float(n * zbar @ np.linalg.solve(s, zbar))
+    try:
+        w = float(n * zbar @ np.linalg.solve(s, zbar))
+    except np.linalg.LinAlgError:  # e.g. identical forecasts: the differential is zero every day
+        return float("nan"), float("nan"), n
     return w, float(stats.chi2.sf(w, q)), n
 
 

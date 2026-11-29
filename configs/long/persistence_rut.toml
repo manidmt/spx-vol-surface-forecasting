@@ -1,0 +1,4 @@
+name = "persistence_rut"
+kind = "persistence"
+surface = "rut_v2"
+test_start = "2013-01-01"

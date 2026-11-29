@@ -22,7 +22,7 @@ TINY_CNN = 'head = "conv"\nlookback = 5\nseeds = 1\nepochs = 2\npatience = 1\nch
 
 @pytest.fixture
 def synthetic_data(monkeypatch, synthetic_surface):
-    monkeypatch.setattr(run, "load_surface", lambda include_holdout=False: synthetic_surface)
+    monkeypatch.setattr(run, "load_surface", lambda *args, **kwargs: synthetic_surface)
 
 
 @pytest.fixture

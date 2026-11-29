@@ -20,8 +20,11 @@ def _save(
     commit: str = "abc",
     holdout: bool = False,
     test_start: str = "2021-01-04",
+    surface: str | None = None,
 ) -> None:
     meta = {"commit": commit, "timestamp": f"ts-{name}", "include_holdout": holdout}
+    if surface is not None:  # runs saved before surfaces were named have no surface key
+        meta["surface"] = surface
     source = f'name = "{name}"\ntest_start = "{test_start}"\n'
     save_run(runs_dir / name, preds, {"source": source}, meta)
 
@@ -45,6 +48,7 @@ def test_average_is_mean_and_reports_members(two_members):
             "commit": "c1",
             "timestamp": "ts-a",
             "include_holdout": False,
+            "surface": "spx_v1",
             "test_start": "2021-01-04",
         },
         {
@@ -52,6 +56,7 @@ def test_average_is_mean_and_reports_members(two_members):
             "commit": "c2",
             "timestamp": "ts-b",
             "include_holdout": False,
+            "surface": "spx_v1",
             "test_start": "2021-01-04",
         },
     ]
@@ -163,3 +168,25 @@ def test_ensemble_holdout_flag_contradicting_members_raises(two_members):
     with pytest.raises(ValueError, match="holdout"):
         run.main([str(config), "--runs-dir", str(runs_dir), "--holdout"])
     assert not (runs_dir / "ens").exists()
+
+
+def test_average_rejects_mixed_surfaces(two_members):
+    runs_dir, a, _ = two_members
+    _save(runs_dir, "v2", a, surface="spx_v2")
+    with pytest.raises(ValueError, match="surface"):
+        average_runs(runs_dir, ["a", "v2"])
+    _, members = average_runs(runs_dir, ["v2"])
+    assert members[0]["surface"] == "spx_v2"
+
+
+def test_ensemble_takes_the_members_surface(two_members, capsys):
+    runs_dir, a, _ = two_members
+    _save(runs_dir, "v2", a, surface="spx_v2")
+    config = runs_dir / "ens.toml"
+    config.write_text('name = "ens"\nkind = "ensemble"\n\n[params]\nmembers = ["v2"]\n')
+    meta = json.loads((run.main([str(config), "--runs-dir", str(runs_dir)]) / "meta.json").read_text())
+    assert meta["surface"] == "spx_v2"
+    config.write_text('name = "ens"\nkind = "ensemble"\nsurface = "spx_v1"\n\n[params]\nmembers = ["v2"]\n')
+    with pytest.raises(SystemExit):
+        run.main([str(config), "--runs-dir", str(runs_dir)])
+    assert "contradicts" in capsys.readouterr().err

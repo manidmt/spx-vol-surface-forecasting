@@ -41,6 +41,29 @@ def align_to_actual(actual: pd.DataFrame, preds: dict[str, pd.DataFrame]) -> dic
     return aligned
 
 
+def select_days(
+    preds: dict[str, pd.DataFrame],
+    start: pd.Timestamp | None = None,
+    end: pd.Timestamp | None = None,
+    exclude: pd.Index | None = None,
+) -> dict[str, pd.DataFrame]:
+    """The predictions restricted to ``start <= date <= end`` and without the dates in ``exclude``.
+
+    Applied before ``errors``, so the common mask is formed on the selected days only.
+    """
+    out = {}
+    for name, frame in preds.items():
+        keep = np.ones(len(frame), dtype=bool)
+        if start is not None:
+            keep &= frame.index >= start
+        if end is not None:
+            keep &= frame.index <= end
+        if exclude is not None:
+            keep &= ~frame.index.isin(exclude)
+        out[name] = frame.loc[keep]
+    return out
+
+
 def common_mask(actual: pd.DataFrame, preds: dict[str, pd.DataFrame]) -> pd.Index:
     """Dates present in `actual` and every prediction frame, with all values finite in each.
 
