@@ -343,8 +343,18 @@ data/raw/bloomberg/
 ├── series/series_px_last_long.csv
 ├── fx/fx_smile_long.csv
 ├── ivol_etf/ivol30d_atm_long.csv
-└── macro/eco_cpi_nfp.csv
+├── macro/eco_cpi_nfp.csv
+└── visita2_2026-11-28/parsed/           # second download (2005-2018 SPX, NDX, RUT, hold-out)
+    ├── ovdv_2005_2018_<tenor>.csv
+    ├── ovdv_holdout_<tenor>.csv
+    ├── new_NDX_<tenor>.csv
+    └── new_RUT_<tenor>.csv
 ```
+
+`python -m volsurf.dataset` builds the version-2 surfaces (`surface_v2_{spx,ndx,rut}.pkl`, with a
+`_flat.pkl` mask of flat-extrapolated points) in `data/processed/`; configs select one with
+`surface = "spx_v2"` (default `spx_v1`, the 2019-2026 SPX surface). NDX and RUT files carry an
+extra `ticker` column.
 
 Each `SPX_IMPVOL_<tenor>.csv` is a daily table (2019-01-02 onwards) with a `date` column and
 one column per moneyness level named `<tenor>_IMPVOL_<m>%MNY_DF`, exactly as Bloomberg returns
