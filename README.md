@@ -347,6 +347,62 @@ Frozen hyperparameters, SPX 2008-2026 (4,592 days), DM on absolute loss
 - The state of the surface at the close is already in the networks' level channel. Mapping it
   through a gate adds nothing.
 
+**Mega-cap earnings** (pre-registered, phase 1). Announcements of AAPL, MSFT, NVDA, AMZN, GOOGL, META,
+AVGO, TSLA, BRK/B and JPM mapped to the trading day that reacts to them: the next day after the
+close, the same day before the open (`volsurf.events`, `scripts/earnings_event_study.py`). On those
+days (about 30 a year) the 30-day ATM falls slightly against other days. Its standardised change
+differs by −0.14 (p = 0.07, 2005-2020). The long ConvLSTM's error there differs by −0.11 vol points
+(p = 0.35, 2008-2020), and its absolute error is the same as on other days. There is no
+dose-response with the number of reports. The pre-registered rule (an error difference with
+p < 0.05 and at least 0.05 vol points) is not met, so no earnings input is built. Practitioner
+reports agree: the effect of one report lands in the weekly expiry that brackets it, and at 30 days
+it is a few tenths of a vol point at most.
+
+**Data timing** (Bloomberg Help Desk, 2026-11-30). The OVDV surface points are interpolated from
+listed SPX options in an end-of-day snapshot taken about two minutes before the close. They use mid
+inputs, spot moneyness (K / spot), linear interpolation in total variance across maturities and
+flat extrapolation. Bloomberg's SPX surface history is said to start in 2010. The 2005-2009 rows of
+`spx_v2` come from the same fields but are not covered by that statement. The year-by-year
+statistics of the surface show no break in 2010, and the conclusions hold with the test starting in
+2010, although training still uses 2005-2009. SPXW PX_BID and PX_ASK are the last quotes of
+Bloomberg's daily window: 17:00 ET in the intraday probe. IVOL_MID is a snapshot a few minutes
+before the close. OPEN_INT dated *t* includes the trading of *t* and is published on *t+1*. ES1
+PX_LAST is the exchange settlement.
+
+**Economic value** (pre-registered). Does the forecast pay for trading costs?
+- *Break-even on the Bloomberg marks* (`volsurf.economics`, `scripts/break_even.py`). Holding
+  `sign(forecast change)` units of vega for a day at the 30-day ATM point:
+  - ConvLSTM: right 54 % of the time, 0.16 vol points a day, break-even cost 0.29 vol points per
+    unit of vega traded (2008-2026);
+  - CNN: break-even 0.27;
+  - AR(1): break-even 0.03.
+
+  The quoted SPXW 30-day ATM spread is about 0.19 vol points, so on paper the trade pays.
+- *Real quotes* (`volsurf.straddles`, `scripts/straddle_backtest.py`). Each day of 2021-2026 the
+  ConvLSTM buys or sells the ~30-day ATM straddle (sign of the forecast, one unit of vega), hedges
+  delta with the forward and closes the next day. Quotes are SPXW bid and ask at 17:00 ET.
+
+| Signal (1,445 days) | Vega-only P&L on the 17:00 quote IV | Straddle, mid | Straddle, 0.5 × half-spread | Straddle, bid/ask |
+|---|---|---|---|---|
+| ConvLSTM | +0.11 (t = 5.4) | +0.04 (t = 1.3) | −0.10 | −0.24 (t = −7.4) |
+| ConvLSTM, 10 % largest signals | +0.03 (t = 3.5) | +0.02 | +0.00 | −0.02 |
+| Always short (no signal) | — | +0.04 (t = 1.5) | −0.10 | −0.23 |
+
+  Values are vol points per day per unit of entry vega.
+
+- The forecast does predict the next-day change of real quoted implied vols, not only of the fitted
+  surface. The vega-only P&L uses the straddle's implied vol backed out of the 17:00 bid/ask mids,
+  not Bloomberg's IVOL_MID, which is taken from the same pre-close snapshot as OVDV. It earns
+  +0.11 vol points a day with the right sign, an annualised Sharpe of 2.2 before costs. The AR(1)
+  has none of this.
+- A one-day straddle cannot harvest it. The delta-hedged straddle earns only +0.04 at mid
+  (p = 0.19), because gamma and theta add far more noise than the vega view. Crossing the spread costs
+  about 0.23 vol points a round trip, more than twice the information. Filtering on the largest
+  signals brings the loss to about zero, not to a gain.
+- This is the standard result of the literature (Gonçalves and Guidolin 2006; Bernales and Guidolin
+  2014): daily IV-surface forecasts are statistically significant and not economically exploitable
+  once a realistic bid-ask is paid on short-dated options.
+
 ## Repository layout
 
 ```
