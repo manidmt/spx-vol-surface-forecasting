@@ -15,7 +15,7 @@ from volsurf.data import load_surface, surface_file
 from volsurf.diagnostics import newey_west_variance, state_instrument
 from volsurf.economics import forecast_change, positions
 from volsurf.io import load_run
-from volsurf.straddles import EXECUTIONS, load_quotes, straddle_pnl, straddle_trades
+from volsurf.straddles import EXECUTIONS, load_quotes, quote_implied_vols, straddle_pnl, straddle_trades
 
 OUT = Path("runs/_diagnostics_economics")
 ATM30 = ("30DAY", 100.0)
@@ -43,6 +43,7 @@ def main() -> None:
     actual = load_surface(surface_file("spx_v2"))
     trades = straddle_trades(load_quotes(), calendar=actual.index)
     trades = trades[trades.index <= END]
+    trades = trades.join(quote_implied_vols(trades))
     # the signal for the trade entered at the close of t is the forecast for t+1 made with data to t
     signals = {}
     for label, run in MODELS.items():
@@ -57,15 +58,20 @@ def main() -> None:
             for execution in EXECUTIONS:
                 pnl = straddle_pnl(trades, pos, execution)
                 rows.append({"signal": label, "quantile": q, "execution": execution, **stats_row(pnl, pos)})
-            iv_pnl = pos * (trades["iv1"] - trades["iv0"])
-            iv_rows.append({"signal": label, "quantile": q, **stats_row(iv_pnl, pos)})
+            # Bloomberg's IVOL_MID is a pre-close snapshot like OVDV; the quote IVs are on the 17:00 clock
+            for source, change in [
+                ("IVOL_MID", trades["iv1"] - trades["iv0"]),
+                ("17:00 mid", trades["qiv1"] - trades["qiv0"]),
+            ]:
+                iv_pnl = pos * change
+                iv_rows.append({"signal": label, "quantile": q, "iv": source, **stats_row(iv_pnl, pos)})
     for label, sign in [("always long", 1.0), ("always short", -1.0)]:
         pos = pd.Series(sign, index=trades.index)
         for execution in EXECUTIONS:
             pnl = straddle_pnl(trades, pos, execution)
             rows.append({"signal": label, "quantile": 0.0, "execution": execution, **stats_row(pnl, pos)})
     table = pd.DataFrame(rows).set_index(["signal", "quantile", "execution"])
-    iv_table = pd.DataFrame(iv_rows).set_index(["signal", "quantile"])
+    iv_table = pd.DataFrame(iv_rows).set_index(["signal", "quantile", "iv"])
 
     # primary signal by year and by tercile of the ex-ante vol state, full crossing and mid
     pos = positions(signals["ConvLSTM"]).reindex(trades.index).fillna(0.0)
@@ -87,7 +93,7 @@ def main() -> None:
         f"Entry half-spread of the straddle in vol points: {costs.round(3).to_dict()}\n\n"
         "Straddle P&L per day, vol points per unit of entry vega\n"
         f"{table.round(4).to_string()}\n\n"
-        "Vega-only P&L on the quotes' implied vols (sign x change of the straddle's mean IV, vol points)\n"
+        "Vega-only P&L (sign x change of the straddle's IV, vol points): IVOL_MID or the 17:00 quote mids\n"
         f"{iv_table.round(4).to_string()}\n\n"
         "ConvLSTM, every day: by year and by ex-ante vol state\n"
         f"{split.round(4).to_string()}\n"
