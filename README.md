@@ -358,6 +358,16 @@ p < 0.05 and at least 0.05 vol points) is not met, so no earnings input is built
 reports agree: the effect of one report lands in the weekly expiry that brackets it, and at 30 days
 it is a few tenths of a vol point at most.
 
+**Data timing** (Bloomberg Help Desk, 2026-11-30). The OVDV surface points are interpolated from
+listed SPX options in an end-of-day snapshot taken about two minutes before the close. They use mid
+inputs, spot moneyness (K / spot), linear interpolation in total variance across maturities and
+flat extrapolation. Bloomberg's SPX surface history is said to start in 2010. The 2005-2009 rows of
+`spx_v2` come from the same fields but are not covered by that statement, and the 2010-2026
+robustness check above does not depend on them. SPXW PX_BID and PX_ASK are the last quotes of
+Bloomberg's daily window: 17:00 ET in the intraday probe. IVOL_MID is a snapshot a few minutes
+before the close. OPEN_INT dated *t* includes the trading of *t* and is published on *t+1*. ES1
+PX_LAST is the exchange settlement.
+
 **Economic value** (pre-registered). Does the forecast pay for trading costs?
 - *Break-even on the Bloomberg marks* (`volsurf.economics`, `scripts/break_even.py`). Holding
   `sign(forecast change)` units of vega for a day at the 30-day ATM point:
@@ -371,17 +381,19 @@ it is a few tenths of a vol point at most.
   ConvLSTM buys or sells the ~30-day ATM straddle (sign of the forecast, one unit of vega), hedges
   delta with the forward and closes the next day. Quotes are SPXW bid and ask at 17:00 ET.
 
-| Signal (1,445 days) | Vega-only P&L on the quotes' IV | Straddle, mid | Straddle, 0.5 × half-spread | Straddle, bid/ask |
+| Signal (1,445 days) | Vega-only P&L on the 17:00 quote IV | Straddle, mid | Straddle, 0.5 × half-spread | Straddle, bid/ask |
 |---|---|---|---|---|
-| ConvLSTM | +0.10 (t = 5.2) | +0.04 (t = 1.3) | −0.10 | −0.24 (t = −7.4) |
+| ConvLSTM | +0.11 (t = 5.4) | +0.04 (t = 1.3) | −0.10 | −0.24 (t = −7.4) |
 | ConvLSTM, 10 % largest signals | +0.03 (t = 3.5) | +0.02 | +0.00 | −0.02 |
 | Always short (no signal) | — | +0.04 (t = 1.5) | −0.10 | −0.23 |
 
   Values are vol points per day per unit of entry vega.
 
 - The forecast does predict the next-day change of real quoted implied vols, not only of the fitted
-  surface: +0.10 vol points a day with the right sign, an annualised Sharpe of 2.1 before costs. The
-  AR(1) has none of this.
+  surface. The vega-only P&L uses the straddle's implied vol backed out of the 17:00 bid/ask mids,
+  not Bloomberg's IVOL_MID, which is taken from the same pre-close snapshot as OVDV. It earns
+  +0.11 vol points a day with the right sign, an annualised Sharpe of 2.2 before costs. The AR(1)
+  has none of this.
 - A one-day straddle cannot harvest it. The delta-hedged straddle earns only +0.04 at mid
   (p = 0.19), because gamma and theta add far more noise than the vega view. Crossing the spread costs
   about 0.23 vol points a round trip, more than twice the information. Filtering on the largest
