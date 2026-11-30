@@ -362,8 +362,9 @@ it is a few tenths of a vol point at most.
 listed SPX options in an end-of-day snapshot taken about two minutes before the close. They use mid
 inputs, spot moneyness (K / spot), linear interpolation in total variance across maturities and
 flat extrapolation. Bloomberg's SPX surface history is said to start in 2010. The 2005-2009 rows of
-`spx_v2` come from the same fields but are not covered by that statement, and the 2010-2026
-robustness check above does not depend on them. SPXW PX_BID and PX_ASK are the last quotes of
+`spx_v2` come from the same fields but are not covered by that statement. The year-by-year
+statistics of the surface show no break in 2010, and the conclusions hold with the test starting in
+2010, although training still uses 2005-2009. SPXW PX_BID and PX_ASK are the last quotes of
 Bloomberg's daily window: 17:00 ET in the intraday probe. IVOL_MID is a snapshot a few minutes
 before the close. OPEN_INT dated *t* includes the trading of *t* and is published on *t+1*. ES1
 PX_LAST is the exchange settlement.
