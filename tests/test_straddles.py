@@ -3,7 +3,14 @@ import pandas as pd
 import pytest
 from scipy.stats import norm
 
-from volsurf.straddles import QUOTES_PATH, load_quotes, straddle_pnl, straddle_trades
+from volsurf.straddles import (
+    QUOTES_PATH,
+    load_quotes,
+    quote_implied_vols,
+    straddle_implied_vol,
+    straddle_pnl,
+    straddle_trades,
+)
 
 
 def _price(kind, forward, strike, years, vol):
@@ -82,3 +89,12 @@ def test_real_quotes():
     assert (trades["exit"] > trades.index).all()
     assert trades["vega0"].gt(0).all()
     assert ((trades["expiry"] - trades.index).dt.days.between(20, 45)).all()
+
+
+def test_straddle_implied_vol_round_trip():
+    price = _price("C", 4010.0, 4000.0, 0.1, 0.22) + _price("P", 4010.0, 4000.0, 0.1, 0.22)
+    assert straddle_implied_vol(price, 4010.0, 4000.0, 0.1) == pytest.approx(22.0, rel=1e-6)
+    assert np.isnan(straddle_implied_vol(1.0, 4010.0, 4000.0, 0.1))  # below intrinsic value
+    trades = straddle_trades(_quotes())
+    out = quote_implied_vols(trades)
+    assert out["qiv0"].iloc[0] == pytest.approx(20.0, rel=1e-4)  # the synthetic quotes are priced at 20 %

@@ -9,7 +9,7 @@ is ignored over 30 days), so the option quotes and the hedge share the 17:00 clo
 
 import numpy as np
 import pandas as pd
-from scipy import stats
+from scipy import optimize, stats
 
 from volsurf.dataset import VISIT2
 
@@ -91,6 +91,40 @@ def straddle_trades(quotes: pd.DataFrame, calendar: pd.DatetimeIndex | None = No
         index=pd.DatetimeIndex(best["date"].to_numpy(), name="entry"),
     )
     return out
+
+
+def straddle_implied_vol(price: float, forward: float, strike: float, years: float) -> float:
+    """The single Black volatility (%) that prices a straddle at ``price`` (zero rates); NaN if none."""
+
+    def error(vol: float) -> float:
+        sd = vol * np.sqrt(years)
+        d1 = (np.log(forward / strike) + 0.5 * sd**2) / sd
+        call = forward * stats.norm.cdf(d1) - strike * stats.norm.cdf(d1 - sd)
+        return 2 * call - forward + strike - price
+
+    try:
+        return 100 * optimize.brentq(error, 1e-4, 5.0)
+    except ValueError:
+        return float("nan")
+
+
+def quote_implied_vols(trades: pd.DataFrame) -> pd.DataFrame:
+    """Implied vols (%) of the straddle mids at entry and exit, on the quotes' own clock.
+
+    Unlike ``iv0``/``iv1`` (Bloomberg's IVOL_MID, a snapshot a few minutes before the close), these
+    come from the bid/ask mids and the parity forward of the same quotes. Columns ``qiv0``, ``qiv1``.
+    """
+    years0 = (trades["expiry"] - trades.index).dt.days / 365.0
+    years1 = (trades["expiry"] - trades["exit"]).dt.days / 365.0
+    qiv0 = [
+        straddle_implied_vol(*row)
+        for row in zip(trades["mid0"], trades["forward0"], trades["strike"], years0, strict=True)
+    ]
+    qiv1 = [
+        straddle_implied_vol(*row)
+        for row in zip(trades["mid1"], trades["forward1"], trades["strike"], years1, strict=True)
+    ]
+    return pd.DataFrame({"qiv0": qiv0, "qiv1": qiv1}, index=trades.index)
 
 
 def straddle_pnl(trades: pd.DataFrame, position: pd.Series, execution: str = "full") -> pd.Series:
