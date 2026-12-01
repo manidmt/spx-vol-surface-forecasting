@@ -5,6 +5,10 @@ Timing convention: the runner owns time. For a forecast day ``t`` it hands the m
 before the refit date. The model returns the forecast of ``surface[t] - surface[t-1]``
 in column order, and never sees anything dated ``t`` or later.
 
+A forecaster that sets ``uses_forecast_date = True`` also receives the scheduled forecast
+session date ``forecast_date=t`` as a keyword argument to ``predict_change`` (a scalar
+timestamp known ex ante from the trading calendar, with no observations from ``t`` or later).
+
 Exogenous inputs, when used, arrive as ``exog``: a panel indexed like ``history`` (same dates)
 whose row ``d`` holds only what is known at the close of ``d``.
 """
@@ -19,6 +23,7 @@ class Forecaster(ABC):
     """One-day-ahead forecaster of surface changes."""
 
     name: str
+    uses_forecast_date: bool = False
 
     def __init__(self) -> None:
         self.fit_log: list[dict] = []

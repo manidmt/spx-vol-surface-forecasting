@@ -265,3 +265,35 @@ def test_exog_vandal_cannot_change_caller_panel(synthetic_surface, synthetic_exo
     original = synthetic_exog.copy()
     walk_forward(ExogVandal(), synthetic_surface, test_start=TEST_START, exog=synthetic_exog)
     pd.testing.assert_frame_equal(synthetic_exog, original)
+
+
+def test_forecast_date_opt_in_passes_detached_session_date(synthetic_surface):
+    class ForecastDateSpy(Forecaster):
+        name = "forecast_date_spy"
+        uses_forecast_date = True
+
+        def __init__(self, surface: pd.DataFrame) -> None:
+            super().__init__()
+            self.full_values = surface.to_numpy()
+            self.full_dates = surface.index.asi8
+            self.seen_dates: list[pd.Timestamp] = []
+
+        def fit(self, history: pd.DataFrame) -> None:
+            assert not np.shares_memory(history.to_numpy(), self.full_values)
+
+        def predict_change(
+            self,
+            history: pd.DataFrame,
+            *,
+            forecast_date: pd.Timestamp | None = None,
+        ) -> np.ndarray:
+            assert isinstance(forecast_date, pd.Timestamp)
+            assert history.index[-1] < forecast_date
+            assert not np.shares_memory(history.to_numpy(), self.full_values)
+            assert not np.shares_memory(history.index.asi8, self.full_dates)
+            self.seen_dates.append(forecast_date)
+            return np.zeros(history.shape[1])
+
+    spy = ForecastDateSpy(synthetic_surface)
+    out = walk_forward(spy, synthetic_surface, test_start=TEST_START)
+    assert spy.seen_dates == list(out.index)

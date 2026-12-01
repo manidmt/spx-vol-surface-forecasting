@@ -80,22 +80,26 @@ def walk_forward(
         raise ValueError(f"test_start ({test_start}) must be after the first date of the data ({index[0]})")
     aligned = None if exog is None else _align_exog(exog, index)
 
-    def call(method: Callable, stop: int):
+    def call(method: Callable, stop: int, forecast_date: pd.Timestamp | None = None):
         """Call ``model.fit`` or ``model.predict_change`` on fresh copies of rows ``[0, stop)``."""
         history = _materialise(surface, stop)
-        if aligned is None:
-            return method(history)
-        return method(history, exog=_materialise(aligned, stop))
+        kwargs: dict[str, object] = {}
+        if aligned is not None:
+            kwargs["exog"] = _materialise(aligned, stop)
+        if forecast_date is not None:
+            kwargs["forecast_date"] = pd.Timestamp(forecast_date)
+        return method(history, **kwargs)
 
     levels = surface.to_numpy(dtype=float, copy=True)  # the runner's copy, never handed to the model
     n_points = surface.shape[1]
     out = np.full((len(test_days), n_points), np.nan)
+    passes_date = bool(getattr(model, "uses_forecast_date", False))
     row = 0
     for refit_date, days in refit_schedule(index, test_start):
         call(model.fit, index.get_loc(refit_date))
         for t in days:
             pos = index.get_loc(t)
-            change = np.asarray(call(model.predict_change, pos), dtype=float)
+            change = np.asarray(call(model.predict_change, pos, t if passes_date else None), dtype=float)
             if change.shape != (n_points,):
                 raise ValueError(
                     f"{model.name}: predict_change for {t.date()} returned shape {change.shape}, "
