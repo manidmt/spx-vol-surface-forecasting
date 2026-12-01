@@ -89,3 +89,23 @@ def test_book_pnl_costs_by_hand():
     # rolling 2 * w * cost / 2: 0.1, 0.2, 0
     np.testing.assert_allclose(out, [-0.3, 0.1, -0.4])
     np.testing.assert_allclose(book_pnl(gross, w, cost, execution_share=0.0, roll_days=2), [-0.1, 0.4, 0.0])
+
+
+def test_book_pnl_preserves_alignment_across_missing_gross():
+    from volsurf.economics import book_pnl
+
+    index = pd.bdate_range("2023-03-01", periods=3)
+    gross = pd.Series([0.1, np.nan, 0.3], index=index)
+    w = pd.Series([1.0, 2.0, 1.0], index=index)
+    cost = pd.Series([0.1, 0.1, 0.2], index=index)
+    out = book_pnl(gross, w, cost, execution_share=1.0, roll_days=2)
+    # day 1 is unavailable -> NaN; day 2 rebalances from w[1]=2.0 to w[2]=1.0 (|dw|=1.0, NOT 0)
+    assert out.iloc[0] == pytest.approx(-0.3)
+    assert pd.isna(out.iloc[1])
+    assert out.iloc[2] == pytest.approx(-0.3 - 0.2 * (1.0 + 1.0))
+    # mid execution ignores NaN cost on available gross days
+    cost_na = pd.Series([np.nan, 0.1, np.nan], index=index)
+    mid = book_pnl(gross, w, cost_na, execution_share=0.0, roll_days=2)
+    assert mid.iloc[0] == pytest.approx(-0.1)
+    assert pd.isna(mid.iloc[1])
+    assert mid.iloc[2] == pytest.approx(-0.3)

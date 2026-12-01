@@ -87,9 +87,16 @@ def book_pnl(
 
     Costs, with ``cost`` the half-spread in vol points and ``execution_share`` the share of it paid:
     rebalancing ``|w_t - w_{t-1}|`` (the book starts flat) and rolling, a round trip of the whole
-    position every ``roll_days`` days, ``2 * w_t / roll_days``.
+    position every ``roll_days`` days, ``2 * w_t / roll_days``. Rebalancing is computed on the full
+    index of ``gross`` to preserve calendar alignment; unavailable ``gross`` observations return NaN
+    so neither their missing return nor their costs enter downstream denominators.
     """
     w = w.reindex(gross.index).fillna(0.0)
+    cost = cost.reindex(gross.index)
     turnover = w.diff().abs().fillna(w.abs())
-    paid = execution_share * cost * (turnover + 2 * w.abs() / roll_days)
+    paid = (
+        pd.Series(0.0, index=gross.index)
+        if execution_share == 0
+        else execution_share * cost * (turnover + 2 * w.abs() / roll_days)
+    )
     return (-w * gross - paid).rename("pnl")
