@@ -45,10 +45,9 @@ def break_even_table(actual: pd.DataFrame) -> pd.DataFrame:
 
 def _restrict(f: pd.Series, r: pd.Series, q: float, start: str, end: str) -> dict:
     """Trade summary over [start, end]; the ex-ante thresholds also use the forecasts before ``start``."""
-    ok = f.notna() & r.notna()
-    position = positions(f[ok], q)[start:end]
-    # the positions are a signal whose sign reproduces them (0 = no trade)
-    return trade_summary(position, r[ok][start:end])
+    position = positions(f.dropna(), q).reindex(f.index)
+    # the positions are a signal whose sign reproduces them (0 = no trade); missing days stay NaN
+    return trade_summary(position[start:end], r[start:end])
 
 
 def option_spreads() -> pd.DataFrame:
