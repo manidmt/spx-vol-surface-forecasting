@@ -20,8 +20,10 @@ Flat extrapolation also occurs at other tenors and in the call wing; it is left 
 recorded in a companion mask (``flat_wing_mask``, restricted to the points left), saved next to
 each surface, so that its effect can be measured. Every frame has the format of
 ``surface_clean.pkl``: float64, dates (``date``) x ``(tenor, moneyness)`` columns in the fixed grid
-order. The hold-out rows are written to the same file; ``volsurf.data.load_surface`` drops them
-unless asked.
+order. Both the surface and its flat-wing mask are physically partitioned at ``HOLDOUT_START`` into
+a primary pickle (dates strictly before ``HOLDOUT_START``) and a ``*_holdout.pkl`` sidecar (dates
+on or after ``HOLDOUT_START``); ``volsurf.data.load_surface`` and ``load_flat_mask`` read only the
+primary file by default and combine the sidecar only when ``include_holdout=True``.
 """
 
 import argparse
@@ -31,7 +33,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from volsurf.data import HOLDOUT_START, PROCESSED, SURFACES, drop_holdout, flat_mask_file
+from volsurf.data import (
+    HOLDOUT_START,
+    PROCESSED,
+    SURFACES,
+    drop_holdout,
+    flat_mask_file,
+    flat_mask_holdout_file,
+    save_partitioned,
+    surface_holdout_file,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "data" / "raw" / "bloomberg"
@@ -207,8 +218,16 @@ def surface_path(index: str) -> Path:
     return SURFACES[f"{index}_v2"]
 
 
+def surface_holdout_path(index: str) -> Path:
+    return surface_holdout_file(f"{index}_v2")
+
+
 def flat_mask_path(index: str) -> Path:
     return flat_mask_file(f"{index}_v2")
+
+
+def flat_mask_holdout_path(index: str) -> Path:
+    return flat_mask_holdout_file(f"{index}_v2")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -219,8 +238,8 @@ def main(argv: list[str] | None = None) -> None:
     PROCESSED.mkdir(parents=True, exist_ok=True)
     for index in args.indices:
         surface, flat = build(index)
-        surface.to_pickle(surface_path(index))
-        flat.to_pickle(flat_mask_path(index))
+        save_partitioned(surface, surface_path(index))
+        save_partitioned(flat, flat_mask_path(index))
         seen, seen_flat = drop_holdout(surface), drop_holdout(flat)
         complete = int(np.isfinite(seen.to_numpy()).all(axis=1).sum())
         print(

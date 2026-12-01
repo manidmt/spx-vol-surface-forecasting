@@ -2,7 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from volsurf.data import HOLDOUT_START, drop_holdout, load_surface
+from volsurf import data, dataset
+from volsurf.data import HOLDOUT_START, drop_holdout, load_flat_mask, load_surface
 from volsurf.dataset import (
     BAD_PRINTS,
     INDICES,
@@ -14,12 +15,14 @@ from volsurf.dataset import (
     check_overlap,
     clean,
     detect_bad_prints,
+    flat_mask_holdout_path,
     flat_mask_path,
     flat_put_wing,
     flat_wing_mask,
     grid_columns,
     read_smile_csv,
     splice,
+    surface_holdout_path,
     surface_path,
 )
 
@@ -132,6 +135,43 @@ def test_detector_finds_a_spike_but_not_a_common_move():
     assert (s.index[30], "12MTH", 120.0) in found.index
 
 
+def test_dataset_main_physically_separates_surface_and_flat_mask(tmp_path, monkeypatch, capsys):
+    surface = _smooth_surface(n=10, start="2026-10-01")  # spans HOLDOUT_START (2026-10-08)
+    mask = pd.DataFrame(False, index=surface.index, columns=surface.columns)
+    mask.loc[pd.Timestamp("2026-10-06"), ("60DAY", 80.0)] = True
+    mask.loc[pd.Timestamp("2026-10-09"), ("60DAY", 80.0)] = True
+
+    monkeypatch.setattr(dataset, "PROCESSED", tmp_path)
+    monkeypatch.setitem(data.SURFACES, "spx_v2", tmp_path / "surface_v2_spx.pkl")
+    monkeypatch.setattr(dataset, "build", lambda index: (surface, mask))
+
+    dataset.main(["--indices", "spx"])
+    out = capsys.readouterr().out
+    assert "2026-10-07" in out
+    assert "2026-10-08" not in out and "2026-10-09" not in out
+
+    s_primary, s_holdout = surface_path("spx"), surface_holdout_path("spx")
+    m_primary, m_holdout = flat_mask_path("spx"), flat_mask_holdout_path("spx")
+    for p in (s_primary, s_holdout, m_primary, m_holdout):
+        assert p.exists()
+
+    assert (pd.read_pickle(s_primary).index < HOLDOUT_START).all()
+    assert (pd.read_pickle(s_holdout).index >= HOLDOUT_START).all()
+    assert (pd.read_pickle(m_primary).index < HOLDOUT_START).all()
+    assert (pd.read_pickle(m_holdout).index >= HOLDOUT_START).all()
+
+    pd.testing.assert_frame_equal(load_surface(s_primary), drop_holdout(surface))
+    pd.testing.assert_frame_equal(load_surface(s_primary, include_holdout=True), surface)
+    pd.testing.assert_frame_equal(load_flat_mask(m_primary), drop_holdout(mask))
+    pd.testing.assert_frame_equal(load_flat_mask(m_primary, include_holdout=True), mask)
+
+    # Rebuilding without hold-out rows removes stale sidecars for both surface and flat mask.
+    monkeypatch.setattr(dataset, "build", lambda index: (drop_holdout(surface), drop_holdout(mask)))
+    dataset.main(["--indices", "spx"])
+    assert s_primary.exists() and m_primary.exists()
+    assert not s_holdout.exists() and not m_holdout.exists()
+
+
 # --- real data -------------------------------------------------------------------------------
 
 
@@ -153,8 +193,9 @@ def test_v2_format(index):
     assert s.index[0] == pd.Timestamp("2005-01-03")
     assert s.index[-1] == pd.Timestamp("2026-10-07")
     assert len(s) == 5475
-    flat = drop_holdout(pd.read_pickle(flat_mask_path(index)))
+    flat = load_flat_mask(flat_mask_path(index))
     assert flat.index.equals(s.index) and flat.columns.equals(s.columns)
+    assert flat.index.max() < HOLDOUT_START
     assert not (flat & s.isna()).to_numpy().any()  # the mask only covers points left in the surface
 
 
@@ -163,9 +204,20 @@ def test_v2_format(index):
 def test_v2_holdout_is_sealed(index):
     if not surface_path(index).exists():
         pytest.skip(f"{surface_path(index)} not available")
-    full = pd.read_pickle(surface_path(index))
-    assert (full.index >= HOLDOUT_START).sum() > 0  # stored in the file ...
-    assert _load(index).index.max() < HOLDOUT_START  # ... and dropped by default
+    primary = pd.read_pickle(surface_path(index))
+    primary_flat = pd.read_pickle(flat_mask_path(index))
+    assert (primary.index < HOLDOUT_START).all()
+    assert (primary_flat.index < HOLDOUT_START).all()
+
+    holdout_surf = pd.read_pickle(surface_holdout_path(index))
+    holdout_flat = pd.read_pickle(flat_mask_holdout_path(index))
+    assert len(holdout_surf) > 0 and (holdout_surf.index >= HOLDOUT_START).all()
+    assert holdout_flat.index.equals(holdout_surf.index)
+
+    assert _load(index).index.max() < HOLDOUT_START
+    assert _load(index, include_holdout=True).index.max() >= HOLDOUT_START
+    assert load_flat_mask(flat_mask_path(index)).index.max() < HOLDOUT_START
+    assert load_flat_mask(flat_mask_path(index), include_holdout=True).index.max() >= HOLDOUT_START
 
 
 @pytest.mark.slow
