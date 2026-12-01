@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import pytest
 from leakage import assert_no_leakage, leakage_dates
@@ -45,3 +46,27 @@ def test_ar1_names():
     assert AR1Huber(252).name == "ar1_rolling252_huber"
     assert AR1Huber(100).name == "ar1_rolling100_huber"
     assert AR1Huber(None).name == "ar1_expanding_huber"
+
+
+@pytest.mark.parametrize("step", [1.0, -1.0, 0.1, -0.1, 0.0])
+def test_ar1_constant_change_positive_negative_and_zero(step):
+    dates = pd.bdate_range("2021-01-01", periods=15)
+    history = pd.DataFrame({"IV": 20.0 + step * np.arange(len(dates))}, index=dates)
+    model = AR1Huber()
+    model.fit(history)
+    assert model.params[0, 0] == pytest.approx(step)
+    assert model.params[0, 1] == pytest.approx(0.0)
+    assert model.predict_change(history)[0] == pytest.approx(step)
+
+
+def test_ar1_constant_regressor_with_varying_target():
+    dates = pd.bdate_range("2021-01-01", periods=12)
+    # Build changes so lagged x is constant (+1.0) on all valid pairs while y has a terminal jump.
+    levels = 20.0 + np.arange(len(dates), dtype=float)
+    levels[-1] += 5.0  # last change is +6.0 while all prior changes (all x values in pairs) are +1.0
+    history = pd.DataFrame({"IV": levels}, index=dates)
+    model = AR1Huber()
+    model.fit(history)
+    assert model.params[0, 0] == pytest.approx(1.0)
+    assert model.params[0, 1] == pytest.approx(0.0)
+    assert model.predict_change(history)[0] == pytest.approx(1.0)

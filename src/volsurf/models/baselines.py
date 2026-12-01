@@ -47,8 +47,22 @@ class AR1Huber(Forecaster):
                 pairs = pairs.iloc[-self.window :]
             if len(pairs) < 3:
                 continue
-            fit = sm.RLM(pairs["y"], sm.add_constant(pairs["x"]), M=sm.robust.norms.HuberT()).fit()
-            params[i] = fit.params.to_numpy()
+            y = pairs["y"].to_numpy(dtype=float)
+            x = pairs["x"].to_numpy(dtype=float)
+            if np.isclose(x, x[0], rtol=1e-12, atol=1e-12).all():
+                med = float(np.median(y))
+                if np.isclose(y, med, rtol=1e-12, atol=1e-12).all() or np.median(np.abs(y - med)) == 0.0:
+                    intercept = med
+                else:
+                    intercept = float(
+                        sm.RLM(y, np.ones((len(y), 1)), M=sm.robust.norms.HuberT()).fit().params[0]
+                    )
+                params[i] = [intercept, 0.0]
+            else:
+                fit = sm.RLM(
+                    pairs["y"], sm.add_constant(pairs["x"], has_constant="add"), M=sm.robust.norms.HuberT()
+                ).fit()
+                params[i] = fit.params.to_numpy()
         self.params = params
         self.fit_log.append({"n_history": len(history)})
 
