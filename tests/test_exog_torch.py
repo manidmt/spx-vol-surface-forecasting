@@ -100,6 +100,7 @@ def test_exog_standardised_on_finite_training_rows(synthetic_surface, exog):
     model = tiny_cnn(n_exog=3)
     model.fit(history, exog=panel)
     rows = panel.iloc[5:-1].dropna()  # lookback 5: windows start at row 5
+    rows = rows.iloc[: len(rows) - max(int(0.15 * len(rows)), 20)]  # the early-stopping split is left out
     np.testing.assert_allclose(model.mu_z, rows.mean().to_numpy(), rtol=1e-5, atol=1e-6)
     np.testing.assert_allclose(model.sd_z, [*rows.std(ddof=0).to_numpy()[:2], 1.0], rtol=1e-5)
 
@@ -149,13 +150,14 @@ def test_exog_defaults_match_original_trainer(synthetic_surface, exog, n_exog):
     assert implicit.fit_log == explicit.fit_log
     assert ("exog_l2" in implicit.fit_log[0]) == bool(n_exog)
     if n_exog:
-        # Recorded with the pre-regularisation trainer and one Torch thread.
+        # Recorded with the pre-regularisation trainer (scaling fitted on all rows) and one thread.
         golden = Path(__file__).with_name("golden") / "default_exog_forecast.npy"
+        legacy = tiny_cnn(n_exog, scale_rows="all")
         previous = torch.get_num_threads()
         torch.set_num_threads(1)
         try:
-            implicit.fit(history, panel)
-            np.testing.assert_array_equal(implicit.predict_change(history, panel), np.load(golden))
+            legacy.fit(history, panel)
+            np.testing.assert_array_equal(legacy.predict_change(history, panel), np.load(golden))
         finally:
             torch.set_num_threads(previous)
 
@@ -167,7 +169,8 @@ def test_robust_scaling_and_fallbacks(synthetic_surface):
     panel.iloc[5:32, 1] = np.r_[1.0, np.zeros(26)]
     panel.iloc[-2:] = [1e6, np.nan, 1e6]
     panel.iloc[-1] = 1e6
-    model = tiny_cnn(3, exog_scaling="robust")
+    # scale on all 27 rows (legacy) to test the robust arithmetic on a known sample
+    model = tiny_cnn(3, exog_scaling="robust", scale_rows="all")
     model.fit(history, panel)
     np.testing.assert_array_equal(model.mu_z, [2.0, 0.0, 7.0])
     np.testing.assert_allclose(model.sd_z, [4.0 / 1.349, np.sqrt(26) / 27, 1.0])

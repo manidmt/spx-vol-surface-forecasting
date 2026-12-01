@@ -2,7 +2,8 @@
 
 ``golden/n_exog0_forecasts.npz`` holds the forecasts of tiny CPU runs recorded with the code
 before the exogenous branch existed (commit 7ed624f), with one intra-op thread: the order of
-floating-point reductions depends on the thread count, so the comparison pins it to one.
+floating-point reductions depends on the thread count, so the comparison pins it to one. That
+trainer fitted the scaling statistics on the early-stopping split too, so ``scale_rows="all"``.
 """
 
 from pathlib import Path
@@ -19,7 +20,7 @@ from volsurf.protocol import walk_forward
 
 GOLDEN = Path(__file__).resolve().parent / "golden" / "n_exog0_forecasts.npz"
 TEST_START = pd.Timestamp("2020-06-01")
-COMMON = dict(seeds=1, epochs=3, patience=2, device="cpu", deterministic=True)
+COMMON = dict(seeds=1, epochs=3, patience=2, device="cpu", deterministic=True, scale_rows="all")
 MODELS = {
     "cnn": lambda: make_cnn("tiny", channels=4, **COMMON),
     "convlstm": lambda: make_convlstm("tiny", hidden_channels=4, **COMMON),
