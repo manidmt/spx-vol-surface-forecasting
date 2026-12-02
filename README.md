@@ -300,6 +300,23 @@ Persistence MAE: 0.549 over 2008-2026, 0.460 over 2021-2026 (as before).
 - Robust to leaving out 2008-2009 (from 2010: CNN −1.0 %, ConvLSTM −1.0 %, both DM p ≤ 0.005 after
   Holm) and to leaving out every day that touches a flat-extrapolated point (3,999 days: −0.9 % and
   −1.1 %, the ConvLSTM DM p < 0.001).
+- It also holds on 2008-2020 alone (3,131 days), which does not overlap the 2021-2026 period on which
+  the models were designed: ConvLSTM −0.85 % (DM p = 0.009 after Holm), CNN −0.67 % (p = 0.29).
+
+*Roll-down baselines* (added after an external audit). Two ex-ante baselines move each
+constant-maturity point along the previous close's term structure by the calendar-day gap to the
+next session:
+- *total variance*: interpolate the total variance at the rolled maturity;
+- *forward variance*: also subtract the variance elapsed at the short end.
+
+With no expected spot move, sticky-strike and sticky-delta give the same forecast, so these are the
+sticky baselines of the plan (`models/baselines.py` explains why). Against persistence they change
+MAE by:
+- 2008-2026 (4,592 days): −0.15 % (DM p = 0.020) and +0.15 % (p = 0.19);
+- 2021-2026: −0.38 % (p < 0.001) and +0.07 % (p = 0.70).
+
+The networks also beat the better of the two (total variance) on 2008-2026: ConvLSTM −0.9 %
+(DM p < 0.001), CNN −0.7 % (p = 0.044).
 
 **Follow-ups on the long sample** (pre-registered while the long runs were still training).
 
@@ -349,8 +366,9 @@ forecasts all three indices, `configs/pooled/`). Against the single-index networ
   seeds 5-9 moves it by 0.17 % on 2008-2026.
 - The pooled networks still beat persistence about as much as the single-index ones did. The
   pooled ConvLSTM is 0.5 % better than the AR(1) on the SPX (p = 0.18).
-- With 2.3 times the data and no change, sample size does not limit these networks. The ceiling of
-  about 1 % over persistence comes from the information in the last five surfaces.
+- With 2.3 times the data and no change, sample size does not appear to limit these networks.
+  Whether what is left is a limit of the information in the last five surfaces or of the
+  architecture, this test cannot tell.
 
 **Regime gate** (pre-registered). The forecast gain over persistence grows with the vol state, so
 the state might change how the networks should map the surface to the forecast. The 1x1 head gets
@@ -405,7 +423,7 @@ PX_LAST is the exchange settlement.
 **Economic value** (pre-registered). Does the forecast pay for trading costs?
 - *Break-even on the Bloomberg marks* (`volsurf.economics`, `scripts/break_even.py`). Holding
   `sign(forecast change)` units of vega for a day at the 30-day ATM point:
-  - ConvLSTM: right 54 % of the time, 0.16 vol points a day, break-even cost 0.29 vol points per
+  - ConvLSTM: right 54 % of the time, 0.14 vol points a day, break-even cost 0.26 vol points per
     unit of vega traded (2008-2026);
   - CNN: break-even 0.27;
   - AR(1): break-even 0.03.
@@ -414,12 +432,16 @@ PX_LAST is the exchange settlement.
 - *Real quotes* (`volsurf.straddles`, `scripts/straddle_backtest.py`). Each day of 2021-2026 the
   ConvLSTM buys or sells the ~30-day ATM straddle (sign of the forecast, one unit of vega), hedges
   delta with the forward and closes the next day. Quotes are SPXW bid and ask at 17:00 ET.
+  The contract is chosen at entry from that day's quotes alone: the expiry nearest to 30 days, then
+  the strike nearest to the parity forward. On 50 of the 1,446 entry days that contract has no valid
+  exit quote, and those days are left out. (The first version chose among contracts quoted on both
+  days, which used the exit day; correcting it changed 49 trades and no conclusion.)
 
-| Signal (1,445 days) | Vega-only P&L on the 17:00 quote IV | Straddle, mid | Straddle, 0.5 × half-spread | Straddle, bid/ask |
+| Signal (1,396 days) | Vega-only P&L on the 17:00 quote IV | Straddle, mid | Straddle, 0.5 × half-spread | Straddle, bid/ask |
 |---|---|---|---|---|
-| ConvLSTM | +0.11 (t = 5.4) | +0.04 (t = 1.3) | −0.10 | −0.24 (t = −7.4) |
-| ConvLSTM, 10 % largest signals | +0.03 (t = 3.5) | +0.02 | +0.00 | −0.02 |
-| Always short (no signal) | — | +0.04 (t = 1.5) | −0.10 | −0.23 |
+| ConvLSTM | +0.11 (t = 5.4) | +0.02 (t = 0.8) | −0.11 | −0.25 (t = −7.9) |
+| ConvLSTM, 10 % largest signals | +0.04 (t = 3.6) | +0.03 | +0.01 | −0.02 |
+| Always short (no signal) | — | +0.05 (t = 1.7) | −0.09 | −0.23 |
 
   Values are vol points per day per unit of entry vega.
 
@@ -428,8 +450,12 @@ PX_LAST is the exchange settlement.
   not Bloomberg's IVOL_MID, which is taken from the same pre-close snapshot as OVDV. It earns
   +0.11 vol points a day with the right sign, an annualised Sharpe of 2.2 before costs. The AR(1)
   has none of this.
-- A one-day straddle cannot harvest it. The delta-hedged straddle earns only +0.04 at mid
-  (p = 0.19), because gamma and theta add far more noise than the vega view. Crossing the spread costs
+- Part of it has a simpler explanation. The same vega trade earns +0.06 (t = 3.2) with the forecast
+  lagged one session, and +0.05 (t = 2.8) by betting that the last change of the 30-day ATM point
+  reverts. The network adds about half of its +0.11 on top of that. How much of the reversion is
+  tradeable price and how much is noise shared by marks and quotes is not identified.
+- A one-day straddle cannot harvest it. The delta-hedged straddle earns only +0.02 at mid
+  (p = 0.40), because gamma and theta add far more noise than the vega view. Crossing the spread costs
   about 0.23 vol points a round trip, more than twice the information. Filtering on the largest
   signals brings the loss to about zero, not to a gain.
 - This is the standard result of the literature (Gonçalves and Guidolin 2006; Bernales and Guidolin
@@ -451,16 +477,18 @@ PX_LAST is the exchange settlement.
 
 | Book, monthly roll | Mid | Half spread | Full spread |
 |---|---|---|---|
-| Constant short | +0.043 (t = 1.5) | +0.037 | +0.032 |
-| Sized by the ConvLSTM | +0.065 | +0.033 | +0.001 |
-| Sized minus constant | +0.022 (p = 0.30) | −0.004 | −0.031 (p = 0.15) |
+| Constant short | +0.047 (t = 1.7) | +0.041 | +0.036 |
+| Sized by the ConvLSTM | +0.067 | +0.035 | +0.002 |
+| Sized minus constant | +0.020 (p = 0.36) | −0.007 | −0.034 (p = 0.12) |
 
 Values are vol points per day per unit of vega.
 
 - **The sizer does not pay.**
   - Before costs, the timing adds about +0.02 a day (not significant).
-  - The size changes by 0.43 units a day on average, and paying the half-spread on that costs about
+  - The size changes by 0.44 units a day on average, and paying the half-spread on that costs about
     0.05 a day.
+  - Selling less on average is not what costs: against a constant book of the same average size
+    (0.80 units), the sized book still loses 0.027 a day at full spread (t = −1.1).
   - The primary test (full spread, monthly roll) fails. Halving the sensitivity (`1 − z/2`) and a
     stop-selling gate (no position when `z > 1`) do not pass either.
 - **It also adds tail risk.**
@@ -487,11 +515,11 @@ uv.lock
 Every model runs under one walk-forward protocol, implemented once in `src/volsurf/`:
 
 ```
-data.py            named surfaces (spx_v1, spx_v2, ndx_v2, rut_v2); drop the hold-out unless asked
+data.py            named surfaces (spx_v1, spx_v2, ndx_v2, rut_v2); hold-out read only when asked
 dataset.py         build the version-2 surfaces from the raw Bloomberg files (cleaning rules)
 protocol.py        monthly refit schedule and the walk-forward runner
 models/base.py     Forecaster interface: fit(history) and predict_change(history)
-models/baselines.py  persistence and per-point AR(1) with Huber loss
+models/baselines.py  persistence, per-point AR(1) with Huber loss and the roll-down baselines
 models/factor.py   ridge forecasts of PCA factors of the changes with HAR terms
 models/torch_base.py shared network trainer (Huber loss, AdamW, early stopping, seed ensemble)
 models/cnn.py      3D convolutional network over (days × tenor × moneyness)
@@ -560,8 +588,9 @@ data/raw/bloomberg/
 
 `python -m volsurf.dataset` builds the version-2 surfaces (`surface_v2_{spx,ndx,rut}.pkl`, with a
 `_flat.pkl` mask of flat-extrapolated points) in `data/processed/`; configs select one with
-`surface = "spx_v2"` (default `spx_v1`, the 2019-2026 SPX surface). NDX and RUT files carry an
-extra `ticker` column.
+`surface = "spx_v2"` (default `spx_v1`, the 2019-2026 SPX surface). Rows from the hold-out start
+(2026-10-08) are written to separate `*_holdout.pkl` files, which are opened only with `--holdout`.
+NDX and RUT files carry an extra `ticker` column.
 
 Each `SPX_IMPVOL_<tenor>.csv` is a daily table (2019-01-02 onwards) with a `date` column and
 one column per moneyness level named `<tenor>_IMPVOL_<m>%MNY_DF`, exactly as Bloomberg returns
