@@ -403,6 +403,39 @@ PX_LAST is the exchange settlement.
   2014): daily IV-surface forecasts are statistically significant and not economically exploitable
   once a realistic bid-ask is paid on short-dated options.
 
+**The signal as a sizer of a short-volatility book** (pre-registered; `scripts/vrp_sizing.py`).
+
+- **Set-up:**
+  - A book is short the same delta-hedged 30-day ATM straddle every day, harvesting the variance risk
+    premium (VRP).
+  - The constant book holds one unit of vega.
+  - The sized book holds `clip(1 − z, 0, 2)` units, where `z` is the ex-ante z-score of the ConvLSTM
+    forecast change (mean and standard deviation of the previous 252 forecasts): it sells less when
+    the forecast says IV will rise.
+- **Costs:** the half-spread on every change in size, plus a round trip of the whole position every
+  21 days for rolling. The constant and sized books share the same approximation (a fresh ATM straddle
+  every day).
+
+| Book, monthly roll | Mid | Half spread | Full spread |
+|---|---|---|---|
+| Constant short | +0.043 (t = 1.5) | +0.037 | +0.032 |
+| Sized by the ConvLSTM | +0.065 | +0.033 | +0.001 |
+| Sized minus constant | +0.022 (p = 0.30) | −0.004 | −0.031 (p = 0.15) |
+
+Values are vol points per day per unit of vega.
+
+- **The sizer does not pay.**
+  - Before costs, the timing adds about +0.02 a day (not significant).
+  - The size changes by 0.43 units a day on average, and paying the half-spread on that costs about
+    0.05 a day.
+  - The primary test (full spread, monthly roll) fails. Halving the sensitivity (`1 − z/2`) and a
+    stop-selling gate (no position when `z > 1`) do not pass either.
+- **It also adds tail risk.**
+  - After a volatility spike the network forecasts mean reversion, so the sized book sells twice as
+    much just before the next leg of the spike, for example on 2025-04-03 and 2024-08-02.
+  - Its worst day is twice that of the constant book, and the maximum drawdown is about twice as
+    large.
+
 ## Repository layout
 
 ```

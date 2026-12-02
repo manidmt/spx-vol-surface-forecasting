@@ -63,3 +63,29 @@ def test_bs_vega():
 
     numeric = (price(0.25 + eps) - price(0.25 - eps)) / (2 * eps) / 100
     assert bs_vega(100.0, 90.0, 0.25, 0.25) == pytest.approx(numeric, rel=1e-6)
+
+
+def test_sizing_score_uses_previous_values_only():
+    from volsurf.economics import sizing_score
+
+    f = pd.Series([1.0, 3.0, 2.0, 4.0, 100.0])
+    z = sizing_score(f, window=3)
+    assert z.iloc[:3].isna().all()
+    # day 3: previous three values 1, 3, 2 -> mean 2, std 1
+    assert z.iloc[3] == pytest.approx(2.0)
+    # day 4 ignores its own extreme value: previous 3, 2, 4 -> mean 3, std 1
+    assert z.iloc[4] == pytest.approx(97.0)
+
+
+def test_book_pnl_costs_by_hand():
+    from volsurf.economics import book_pnl
+
+    index = pd.RangeIndex(3)
+    gross = pd.Series([0.1, -0.2, 0.3], index=index)  # long one unit of vega
+    w = pd.Series([1.0, 2.0, 0.0], index=index)  # short units
+    cost = pd.Series([0.1, 0.1, 0.2], index=index)
+    out = book_pnl(gross, w, cost, execution_share=1.0, roll_days=2)
+    # gross short: -0.1, 0.4, 0; rebalancing |dw| 1 (from flat), 1, 2 -> 0.1, 0.1, 0.4
+    # rolling 2 * w * cost / 2: 0.1, 0.2, 0
+    np.testing.assert_allclose(out, [-0.3, 0.1, -0.4])
+    np.testing.assert_allclose(book_pnl(gross, w, cost, execution_share=0.0, roll_days=2), [-0.1, 0.4, 0.0])

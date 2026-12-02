@@ -72,3 +72,24 @@ def bs_vega(spot, strike, years, vol) -> np.ndarray:
     sqrt_t = np.sqrt(years)
     d1 = (np.log(spot / strike) + 0.5 * vol**2 * years) / (vol * sqrt_t)
     return spot * stats.norm.pdf(d1) * sqrt_t / 100.0
+
+
+def sizing_score(f: pd.Series, window: int = 252) -> pd.Series:
+    """Ex-ante z-score of the signal: ``(f_t - m_t) / s_t`` with the previous ``window`` values only."""
+    previous = f.rolling(window, min_periods=window)
+    return ((f - previous.mean().shift(1)) / previous.std().shift(1)).rename("z")
+
+
+def book_pnl(
+    gross: pd.Series, w: pd.Series, cost: pd.Series, execution_share: float = 1.0, roll_days: int = 21
+) -> pd.Series:
+    """Net daily P&L (vol points) of a book short ``w_t`` units of vega in a long position earning ``gross``.
+
+    Costs, with ``cost`` the half-spread in vol points and ``execution_share`` the share of it paid:
+    rebalancing ``|w_t - w_{t-1}|`` (the book starts flat) and rolling, a round trip of the whole
+    position every ``roll_days`` days, ``2 * w_t / roll_days``.
+    """
+    w = w.reindex(gross.index).fillna(0.0)
+    turnover = w.diff().abs().fillna(w.abs())
+    paid = execution_share * cost * (turnover + 2 * w.abs() / roll_days)
+    return (-w * gross - paid).rename("pnl")
