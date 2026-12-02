@@ -236,6 +236,11 @@ class TorchForecaster(Forecaster):
     k)``, so ``seed_offset`` gives an independent set of seeds. ``train_window`` (rows) restricts
     every refit to the pairs whose window ends in the last ``train_window`` rows of the history
     (a rolling training window, scaling statistics included); ``None`` keeps them all.
+
+    Every scaling statistic (input and target scales, exogenous and regime-state centres and scales)
+    is fitted on the rows that the networks are optimised on, leaving out the early-stopping split
+    (``scale_rows="training"``). ``scale_rows="all"`` reproduces the earlier trainer, which also
+    used the early-stopping split; it is kept only to reproduce runs made before the change.
     """
 
     def __init__(
@@ -263,6 +268,7 @@ class TorchForecaster(Forecaster):
         gate_experts: int = 0,
         gate_constant: bool = False,
         gate_window: int = 21,
+        scale_rows: str = "training",
     ) -> None:
         super().__init__()
         self.name = name
@@ -309,6 +315,9 @@ class TorchForecaster(Forecaster):
             raise ValueError("non-default gate_* settings require gate_experts > 0")
         if gate_experts and n_exog:
             raise ValueError("the regime gate cannot be combined with exogenous inputs")
+        if scale_rows not in ("training", "all"):
+            raise ValueError("scale_rows must be 'training' or 'all'")
+        self.scale_rows = scale_rows
         self.gate_experts = gate_experts
         self.gate_constant = gate_constant
         self.gate_window = gate_window
@@ -363,12 +372,14 @@ class TorchForecaster(Forecaster):
                     ok[: max(len(ok) - self.train_window, 0)] = False
                 Xtr, Ytr = X[ok], Y[ok]
                 n_val = self._n_val(len(Xtr))
-                if len(Xtr) - n_val < 1:
+                if len(Xtr) - n_val < 2:  # a scale needs at least two training pairs
                     raise ValueError(
                         f"{self.name}: {refit}: {len(Xtr)} usable training pairs (lookback {self.lookback}) "
                         f"cannot fill a training split and a validation split of {n_val}"
                     )
-                stats = self._fit_stats(Xtr, Ytr, block.columns, refit)
+                # rows the scaling statistics are fitted on: the optimisation split by default
+                fit_rows = slice(None, -n_val) if self.scale_rows == "training" else slice(None)
+                stats = self._fit_stats(Xtr[fit_rows], Ytr[fit_rows], block.columns, refit)
                 self.stats.append(stats)
                 scaled = (self._scale_array(Xtr, stats), Ytr / stats["sd_y"])
                 pairs.append((*scaled, n_val))
@@ -388,18 +399,19 @@ class TorchForecaster(Forecaster):
             Y_scaled = stack([y for _, y, _ in pairs])
             n_val = sum(n for _, _, n in pairs)
             if self.n_exog:
-                self.sd_z = Ztr.std(axis=0)
+                Zfit = Ztr[fit_rows]  # single surface: ``fit_rows`` is its slice
+                self.sd_z = Zfit.std(axis=0)
                 if self.exog_scaling == "robust":
-                    self.mu_z = np.median(Ztr, axis=0)
-                    q25, q75 = np.percentile(Ztr, [25, 75], axis=0)
-                    robust_scale = ((q75 - q25) / 1.349).astype(Ztr.dtype)
+                    self.mu_z = np.median(Zfit, axis=0)
+                    q25, q75 = np.percentile(Zfit, [25, 75], axis=0)
+                    robust_scale = ((q75 - q25) / 1.349).astype(Zfit.dtype)
                     self.sd_z = np.where(robust_scale > 0, robust_scale, self.sd_z)
                 else:
-                    self.mu_z = Ztr.mean(axis=0)
+                    self.mu_z = Zfit.mean(axis=0)
                 self.sd_z[self.sd_z == 0] = 1.0  # a constant column, e.g. no event in the window
                 inputs.append(self._scale_exog(Ztr))
             if self.gate_experts:
-                self.mu_s, self.sd_s = Str.mean(axis=0), Str.std(axis=0)
+                self.mu_s, self.sd_s = Str[fit_rows].mean(axis=0), Str[fit_rows].std(axis=0)
                 self.sd_s[self.sd_s == 0] = 1.0
                 inputs.append(self._scale_state(Str))
             self.nets, epochs = [], []

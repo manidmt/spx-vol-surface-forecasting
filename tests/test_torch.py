@@ -70,9 +70,9 @@ def _small_trainer(factory: CountingFactory) -> TorchForecaster:
     return TorchForecaster("small", factory, lookback=2, seeds=1, epochs=2, patience=1, device="cpu")
 
 
-@pytest.mark.parametrize("n_rows", [19, 23])
+@pytest.mark.parametrize("n_rows", [19, 23, 24])
 def test_fit_rejects_too_few_training_pairs(synthetic_surface, n_rows):
-    # lookback 2: rows 2 .. n_rows-2 are usable pairs, all of them needed by the 20-row validation split
+    # lookback 2: rows 2 .. n_rows-2 are usable pairs; 20 go to validation and the scales need 2 more
     history = synthetic_surface.iloc[:n_rows]
     factory = CountingFactory()
     with pytest.raises(ValueError, match=rf"small.*{history.index[-1].date()}.*training pairs"):
@@ -83,7 +83,7 @@ def test_fit_rejects_too_few_training_pairs(synthetic_surface, n_rows):
 def test_fit_accepts_smallest_valid_history(synthetic_surface):
     factory = CountingFactory()
     model = _small_trainer(factory)
-    model.fit(synthetic_surface.iloc[:24])  # 21 pairs: 20 for validation, 1 for training
+    model.fit(synthetic_surface.iloc[:25])  # 22 pairs: 20 for validation, 2 for training
     assert factory.calls == 1
 
 
@@ -131,8 +131,8 @@ def test_train_window_uses_only_the_last_rows(synthetic_surface):
     windowed.fit(history)
     assert windowed.fit_log[0]["n_pairs"] == 99  # the last row has no next day
     assert full.fit_log[0]["n_pairs"] == 300 - 3  # rows 2 .. 298
-    # the scaling statistics come from the window only
-    recent = history.iloc[-101:].diff().shift(-1).to_numpy()[1:-1]
+    # the scaling statistics come from the window only, without its 20-pair early-stopping split
+    recent = history.iloc[-101:].diff().shift(-1).to_numpy()[1:-1][:-20]
     np.testing.assert_allclose(windowed.sd_y, recent.std(axis=0), rtol=1e-4)
 
 
@@ -140,3 +140,24 @@ def test_train_window_uses_only_the_last_rows(synthetic_surface):
 def test_rejects_bad_seed_offset_and_window(kwargs):
     with pytest.raises(ValueError):
         TorchForecaster("x", CountingFactory(), **kwargs)
+
+
+@pytest.mark.parametrize("scale_rows", ["training", "all"])
+def test_scaling_statistics_ignore_the_validation_split(synthetic_surface, scale_rows):
+    """Changing the last level moves only a validation target, so only the legacy stats see it."""
+    history = synthetic_surface.iloc[:200]
+    shocked = history.copy()
+    shocked.iloc[-1] += 5.0
+    common = dict(seeds=1, epochs=1, patience=1, device="cpu", scale_rows=scale_rows)
+    base, moved = make_cnn("a", channels=2, **common), make_cnn("b", channels=2, **common)
+    base.fit(history)
+    moved.fit(shocked)
+    same = np.allclose(base.sd_y, moved.sd_y)
+    assert same == (scale_rows == "training")
+    for key in ("sd_change", "mu_level", "sd_level"):
+        assert base.stats[0][key] == moved.stats[0][key]
+
+
+def test_rejects_unknown_scale_rows():
+    with pytest.raises(ValueError, match="scale_rows"):
+        make_cnn("x", scale_rows="validation")
