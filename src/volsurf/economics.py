@@ -45,24 +45,47 @@ def trade_summary(f: pd.Series, realised: pd.Series, quantile: float = 0.0, wind
     """Hit rate, mean daily P&L (vol points) with its Newey-West t, turnover and break-even cost.
 
     Only days with a finite signal and a finite realised change count; the position is flat on the
-    others. The hit rate is over the days with a position.
+    others. Turnover is computed on the complete calendar so flattening on a missing day and
+    re-entering afterwards is counted. The hit rate is over the days with a position.
     """
-    ok = f.notna() & realised.notna()
-    position = positions(f[ok], quantile, window)
-    pnl = position * realised[ok]
-    turnover = position.diff().abs().fillna(position.abs())
+    f, realised = f.astype(float).align(realised.astype(float), join="outer")
+    ok = np.isfinite(f) & np.isfinite(realised)
+    signal_position = positions(f[np.isfinite(f)], quantile, window).reindex(f.index)
+    full_position = signal_position.where(ok, 0.0)
+    turnover = full_position.diff().abs().fillna(full_position.abs())
+    position = full_position[ok]
+    realised_ok = realised[ok]
+    pnl = position * realised_ok
     trading = position != 0
+    missing = int((~ok).sum())
+    if pnl.empty:
+        return {
+            "days": 0,
+            "missing": missing,
+            "trading_days": 0,
+            "hit_rate": float("nan"),
+            "mean_pnl": float("nan"),
+            "t_nw": float("nan"),
+            "p_nw": float("nan"),
+            "turnover_per_day": float("nan"),
+            "break_even": float("nan"),
+        }
+    total_turnover = float(turnover.sum())
     var = newey_west_variance(pnl.to_numpy()) / len(pnl)
     t = float(pnl.mean() / np.sqrt(var)) if var > 0 else float("nan")
+    hit_rate = (
+        float((np.sign(realised_ok[trading]) == position[trading]).mean()) if trading.any() else float("nan")
+    )
     return {
         "days": int(len(pnl)),
+        "missing": missing,
         "trading_days": int(trading.sum()),
-        "hit_rate": float((np.sign(realised[ok][trading]) == position[trading]).mean()),
+        "hit_rate": hit_rate,
         "mean_pnl": float(pnl.mean()),
         "t_nw": t,
         "p_nw": float(2 * stats.norm.sf(abs(t))),
-        "turnover_per_day": float(turnover.mean()),
-        "break_even": float(pnl.sum() / turnover.sum()) if turnover.sum() > 0 else float("nan"),
+        "turnover_per_day": float(total_turnover / len(pnl)),
+        "break_even": float(pnl.sum() / total_turnover) if total_turnover > 0 else float("nan"),
     }
 
 
@@ -87,9 +110,16 @@ def book_pnl(
 
     Costs, with ``cost`` the half-spread in vol points and ``execution_share`` the share of it paid:
     rebalancing ``|w_t - w_{t-1}|`` (the book starts flat) and rolling, a round trip of the whole
-    position every ``roll_days`` days, ``2 * w_t / roll_days``.
+    position every ``roll_days`` days, ``2 * w_t / roll_days``. Rebalancing is computed on the full
+    index of ``gross`` to preserve calendar alignment; unavailable ``gross`` observations return NaN
+    so neither their missing return nor their costs enter downstream denominators.
     """
     w = w.reindex(gross.index).fillna(0.0)
+    cost = cost.reindex(gross.index)
     turnover = w.diff().abs().fillna(w.abs())
-    paid = execution_share * cost * (turnover + 2 * w.abs() / roll_days)
+    paid = (
+        pd.Series(0.0, index=gross.index)
+        if execution_share == 0
+        else execution_share * cost * (turnover + 2 * w.abs() / roll_days)
+    )
     return (-w * gross - paid).rename("pnl")

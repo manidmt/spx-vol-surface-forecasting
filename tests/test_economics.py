@@ -48,7 +48,67 @@ def test_trade_summary_skips_missing_days():
     f = pd.Series([1.0, np.nan, 1.0])
     realised = pd.Series([0.5, 2.0, np.nan])
     out = trade_summary(f, realised)
-    assert out["days"] == 1 and out["mean_pnl"] == pytest.approx(0.5)
+    # full-calendar positions [1, 0, 0] -> turnover [1, 1, 0], total 2 over 1 evaluated day
+    assert out["days"] == 1 and out["missing"] == 2
+    assert out["mean_pnl"] == pytest.approx(0.5)
+    assert out["turnover_per_day"] == pytest.approx(2.0)
+    assert out["break_even"] == pytest.approx(0.25)
+
+
+def test_trade_summary_turnover_on_complete_calendar_with_missing_signal_or_realised():
+    idx = pd.bdate_range("2022-09-19", periods=3)
+    # Missing signal between two +1 positions: positions [+1, 0, +1] -> turnover [1, 1, 1] = 3
+    out_sig = trade_summary(pd.Series([1.0, np.nan, 1.0], index=idx), pd.Series([1.0, 2.0, 1.0], index=idx))
+    assert out_sig["days"] == 2 and out_sig["missing"] == 1 and out_sig["trading_days"] == 2
+    assert out_sig["mean_pnl"] == pytest.approx(1.0)
+    assert out_sig["turnover_per_day"] == pytest.approx(3.0 / 2.0)
+    assert out_sig["break_even"] == pytest.approx(2.0 / 3.0)
+
+    # Missing realised observation between two -1 positions: positions [-1, 0, -1] -> turnover [1, 1, 1] = 3
+    out_obs = trade_summary(
+        pd.Series([-1.0, -1.0, -1.0], index=idx), pd.Series([-1.0, np.nan, -1.0], index=idx)
+    )
+    assert out_obs["days"] == 2 and out_obs["missing"] == 1 and out_obs["trading_days"] == 2
+    assert out_obs["mean_pnl"] == pytest.approx(1.0)
+    assert out_obs["turnover_per_day"] == pytest.approx(3.0 / 2.0)
+    assert out_obs["break_even"] == pytest.approx(2.0 / 3.0)
+
+    # All missing returns zero days and NaN metrics without raising
+    out_empty = trade_summary(
+        pd.Series([np.nan, 1.0], index=idx[:2]), pd.Series([1.0, np.nan], index=idx[:2])
+    )
+    assert out_empty["days"] == 0 and out_empty["missing"] == 2 and pd.isna(out_empty["mean_pnl"])
+
+
+def test_trade_summary_quantile_threshold_survives_missing_days():
+    idx = pd.bdate_range("2022-09-19", periods=6)
+    f = pd.Series([1.0, -2.0, 3.0, np.nan, 4.0, 5.0], index=idx)
+    realised = pd.Series([1.0, -1.0, 1.0, 1.0, 1.0, 1.0], index=idx)
+    # Ex-ante threshold on day 4 uses [1, 2, 3] -> median 2, so 4 trades (+1); day 5 uses [2, 3, 4] -> +1.
+    # Full positions: [0, 0, 0, 0, 1, 1] -> turnover [0, 0, 0, 0, 1, 0] = 1 over 5 valid days.
+    out = trade_summary(f, realised, quantile=0.5, window=3)
+    assert out["days"] == 5 and out["missing"] == 1 and out["trading_days"] == 2
+    assert out["turnover_per_day"] == pytest.approx(1.0 / 5.0)
+    assert out["break_even"] == pytest.approx(2.0)
+
+
+def test_break_even_restrict_preserves_calendar_across_missing_days():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "break_even", Path(__file__).resolve().parents[1] / "scripts" / "break_even.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    idx = pd.bdate_range("2022-09-19", periods=3)
+    f = pd.Series([1.0, 1.0, 1.0], index=idx)
+    r = pd.Series([1.0, np.nan, 1.0], index=idx)
+    out = module._restrict(f, r, 0.0, "2022-09-19", "2022-09-21")
+    assert out["days"] == 2 and out["missing"] == 1
+    assert out["turnover_per_day"] == pytest.approx(3.0 / 2.0)
+    assert out["break_even"] == pytest.approx(2.0 / 3.0)
 
 
 def test_bs_vega():
@@ -89,3 +149,23 @@ def test_book_pnl_costs_by_hand():
     # rolling 2 * w * cost / 2: 0.1, 0.2, 0
     np.testing.assert_allclose(out, [-0.3, 0.1, -0.4])
     np.testing.assert_allclose(book_pnl(gross, w, cost, execution_share=0.0, roll_days=2), [-0.1, 0.4, 0.0])
+
+
+def test_book_pnl_preserves_alignment_across_missing_gross():
+    from volsurf.economics import book_pnl
+
+    index = pd.bdate_range("2023-03-01", periods=3)
+    gross = pd.Series([0.1, np.nan, 0.3], index=index)
+    w = pd.Series([1.0, 2.0, 1.0], index=index)
+    cost = pd.Series([0.1, 0.1, 0.2], index=index)
+    out = book_pnl(gross, w, cost, execution_share=1.0, roll_days=2)
+    # day 1 is unavailable -> NaN; day 2 rebalances from w[1]=2.0 to w[2]=1.0 (|dw|=1.0, NOT 0)
+    assert out.iloc[0] == pytest.approx(-0.3)
+    assert pd.isna(out.iloc[1])
+    assert out.iloc[2] == pytest.approx(-0.3 - 0.2 * (1.0 + 1.0))
+    # mid execution ignores NaN cost on available gross days
+    cost_na = pd.Series([np.nan, 0.1, np.nan], index=index)
+    mid = book_pnl(gross, w, cost_na, execution_share=0.0, roll_days=2)
+    assert mid.iloc[0] == pytest.approx(-0.1)
+    assert pd.isna(mid.iloc[1])
+    assert mid.iloc[2] == pytest.approx(-0.3)

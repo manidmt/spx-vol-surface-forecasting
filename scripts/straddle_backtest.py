@@ -25,11 +25,23 @@ QUANTILES = [0.0, 0.5, 0.8, 0.9]
 
 
 def stats_row(pnl: pd.Series, position: pd.Series) -> dict:
+    missing = int(pnl.isna().sum())
     pnl = pnl.dropna()
+    if pnl.empty:
+        return {
+            "days": 0,
+            "missing": missing,
+            "trades": 0,
+            "mean": float("nan"),
+            "t_nw": float("nan"),
+            "p_nw": float("nan"),
+            "sharpe_ann": float("nan"),
+        }
     var = newey_west_variance(pnl.to_numpy()) / len(pnl)
     t = float(pnl.mean() / np.sqrt(var)) if var > 0 else float("nan")
     return {
         "days": len(pnl),
+        "missing": missing,
         "trades": int((position.reindex(pnl.index) != 0).sum()),
         "mean": float(pnl.mean()),
         "t_nw": t,
@@ -44,12 +56,15 @@ def main() -> None:
     trades = straddle_trades(load_quotes(), calendar=actual.index)
     trades = trades[trades.index <= END]
     trades = trades.join(quote_implied_vols(trades))
+    complete = ~trades["missing_exit"]
+    missing_exits = int(trades["missing_exit"].sum())
     # the signal for the trade entered at the close of t is the forecast for t+1 made with data to t
-    signals = {}
+    signals, missing_signals = {}, {}
     for label, run in MODELS.items():
         preds, _ = load_run(Path("runs") / run)
         f = forecast_change(preds, actual, ATM30)  # indexed by the forecast day t+1
         f = f.shift(-1)  # move it to the entry day t (the previous trading day)
+        missing_signals[label] = int(f.reindex(trades.index[complete]).isna().sum())
         signals[label] = f.dropna()
     rows, iv_rows = [], []
     for label, f in signals.items():
@@ -85,12 +100,18 @@ def main() -> None:
             split.append({"execution": execution, "group": f"state {tercile}", **stats_row(part, pos)})
     split = pd.DataFrame(split).set_index(["execution", "group"])
 
-    costs = (trades["half0"] / trades["vega0"]).describe()
-    tenor = (trades["expiry"] - trades.index).dt.days.describe()[["min", "50%", "max"]].to_dict()
+    costs = (trades.loc[complete, "half0"] / trades.loc[complete, "vega0"]).describe()
+    tenor = (
+        (trades.loc[complete, "expiry"] - trades.index[complete])
+        .dt.days.describe()[["min", "50%", "max"]]
+        .to_dict()
+    )
     text = (
-        f"Trades: {len(trades)} entry days, {trades.index[0].date()} -> {trades.index[-1].date()}; "
-        f"days to expiry {tenor}\n"
-        f"Entry half-spread of the straddle in vol points: {costs.round(3).to_dict()}\n\n"
+        f"Trades: {len(trades)} entry days ({int(complete.sum())} complete, {missing_exits} missing exits), "
+        f"{trades.index[0].date()} -> {trades.index[-1].date()}; "
+        f"days to expiry (complete) {tenor}\n"
+        f"Missing signals on complete days (flat): {missing_signals}\n"
+        f"Entry half-spread of complete straddles in vol points: {costs.round(3).to_dict()}\n\n"
         "Straddle P&L per day, vol points per unit of entry vega\n"
         f"{table.round(4).to_string()}\n\n"
         "Vega-only P&L (sign x change of the straddle's IV, vol points): IVOL_MID or the 17:00 quote mids\n"

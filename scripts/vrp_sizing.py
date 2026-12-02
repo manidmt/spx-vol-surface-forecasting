@@ -33,11 +33,26 @@ RULES = {
 
 
 def summary(pnl: pd.Series) -> dict:
+    missing = int(pnl.isna().sum())
     pnl = pnl.dropna()
+    if pnl.empty:
+        return {
+            "days": 0,
+            "missing": missing,
+            "mean": float("nan"),
+            "t_nw": float("nan"),
+            "p_nw": float("nan"),
+            "sharpe_ann": float("nan"),
+            "max_dd": float("nan"),
+            "worst": float("nan"),
+            "skew": float("nan"),
+        }
     var = newey_west_variance(pnl.to_numpy()) / len(pnl)
     t = float(pnl.mean() / np.sqrt(var)) if var > 0 else float("nan")
     wealth = pnl.cumsum()
     return {
+        "days": int(len(pnl)),
+        "missing": missing,
         "mean": float(pnl.mean()),
         "t_nw": t,
         "p_nw": float(2 * stats.norm.sf(abs(t))),
@@ -54,6 +69,8 @@ def main() -> None:
     trades = straddle_trades(load_quotes(), calendar=actual.index)
     trades = trades[trades.index <= END]
     trades = trades.join(quote_implied_vols(trades))
+    complete = ~trades["missing_exit"]
+    missing_exits = int(trades["missing_exit"].sum())
     long_one = pd.Series(1.0, index=trades.index)
     gross = {
         "straddle": straddle_pnl(trades, long_one, "mid"),  # delta-hedged mid P&L per unit of entry vega
@@ -66,13 +83,14 @@ def main() -> None:
         preds, _ = load_run(Path("runs") / run)
         f = forecast_change(preds, actual, ATM30).shift(-1).dropna()  # on the entry day t
         scores[label] = sizing_score(f).reindex(trades.index)
-    missing = {label: int(z.isna().sum()) for label, z in scores.items()}
+    missing = {label: int(z[complete].isna().sum()) for label, z in scores.items()}
 
     rows, book_rows = [], []
     for pnl_kind, g in gross.items():
         for execution, share in EXECUTIONS.items():
             for roll in ROLLS:
                 constant = book_pnl(g, long_one, cost, share, roll)
+                ok_c = constant.notna()
                 book_rows.append(
                     {
                         "pnl": pnl_kind,
@@ -80,8 +98,8 @@ def main() -> None:
                         "roll": roll,
                         "book": "constant",
                         "signal": "-",
-                        "mean_w": 1.0,
-                        "turnover": 0.0,
+                        "mean_w": float(long_one[ok_c].mean()),
+                        "turnover": float(long_one.diff().abs()[ok_c].mean()),
                         **summary(constant),
                     }
                 )
@@ -89,14 +107,16 @@ def main() -> None:
                     for rule, size in RULES.items():
                         w = size(z).fillna(1.0)
                         sized = book_pnl(g, w, cost, share, roll)
+                        ok = sized.notna() & constant.notna()
+                        dw = w.diff().abs()
                         common = {
                             "pnl": pnl_kind,
                             "execution": execution,
                             "roll": roll,
                             "signal": label,
                             "book": rule,
-                            "mean_w": float(w.mean()),
-                            "turnover": float(w.diff().abs().mean()),
+                            "mean_w": float(w[ok].mean()),
+                            "turnover": float(dw[ok].mean()),
                         }
                         book_rows.append({**common, **summary(sized)})
                         rows.append({**common, **summary(sized - constant)})
@@ -114,19 +134,19 @@ def main() -> None:
             gross["straddle"], long_one, cost, share, 21
         )
         for year, part in d.groupby(d.index.year):
-            split.append({"execution": execution, "group": str(year), "days": len(part), **summary(part)})
+            split.append({"execution": execution, "group": str(year), **summary(part)})
         for tercile, part in d.groupby(pd.qcut(state, 3, labels=["low", "mid", "high"]), observed=True):
-            split.append(
-                {"execution": execution, "group": f"state {tercile}", "days": len(part), **summary(part)}
-            )
+            split.append({"execution": execution, "group": f"state {tercile}", **summary(part)})
     split = pd.DataFrame(split).set_index(["execution", "group"])
 
     primary = diff.loc[("straddle", "full", 21, "ConvLSTM", "clip(1-z)")]
     pd.set_option("display.width", 200)
     text = (
-        f"Days: {len(trades)} ({trades.index[0].date()} -> {trades.index[-1].date()}); "
-        f"z missing (set to w = 1): {missing}\n"
-        f"Entry half-spread, vol points: median {cost.median():.3f}, mean {cost.mean():.3f}\n\n"
+        f"Days: {len(trades)} entry days ({int(complete.sum())} complete, {missing_exits} missing exits) "
+        f"({trades.index[0].date()} -> {trades.index[-1].date()}); "
+        f"z missing on complete days (set to w = 1): {missing}\n"
+        f"Entry half-spread (complete), vol points: median {cost[complete].median():.3f}, "
+        f"mean {cost[complete].mean():.3f}\n\n"
         "PRIMARY: ConvLSTM, w = clip(1 - z, 0, 2), full execution, monthly roll; sized minus constant\n"
         f"{primary.round(4).to_string()}\n\n"
         "Sized minus constant book, daily, vol points per unit of vega\n"

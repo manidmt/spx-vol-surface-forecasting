@@ -76,6 +76,31 @@ The CNN improves on persistence at every tenor, from −1.7 % at 30 days to −0
 wings, while the AR(1) does better at long-dated at-the-money points, where it captures noise in
 the Bloomberg surface that reverts the next day.
 
+**Network re-run with scaling fitted on the optimisation split** (2026-12-01, audit fix; plan
+written before the re-run). The trainer used to fit every scaling statistic (input, target,
+exogenous and state scales) on all the training pairs of a refit, including the last 15 % used for
+early stopping. That split lies before every forecast, so nothing leaked from the test period, but
+the validation loss depended on statistics fitted on the validation rows. The statistics now come
+from the optimisation rows only (`scale_rows = "training"`; `"all"` reproduces the old runs). All
+54 neural runs and the ensembles were re-run with the same configs, seeds and data, and every
+network number below comes from the re-run.
+- **The change is about the size of the seed noise.** Against its first run, each network moves by
+  +0.03 % of MAE on average and by at most 0.26 %. Six of the 60 runs differ at the 5 % level, all
+  by less than 0.3 %.
+- **The headline holds.** Long ConvLSTM on 2008-2026: −1.05 % against persistence (−1.17 % before),
+  still Diebold-Mariano p < 0.001 after Holm.
+- **Conclusions that changed**, by the pre-registered definition (a test crossing its threshold):
+  - On 2008-2026 the long CNN now also beats persistence under Diebold-Mariano after Holm (p = 0.042;
+    0.061 before).
+  - On 2021-2026 the long CNN no longer does (Holm p = 0.052; 0.024 before). It still does under
+    Clark-West.
+  - The overnight/intraday split of the SPX return is no longer significant for the CNN under
+    Clark-West (Holm p = 1.0; 0.04 before).
+  - The credit block now makes the ConvLSTM significantly worse after Holm (p = 0.044; 0.053 before).
+  - On the 5 % of days with the largest moves, the ConvLSTM with the rates block now gains slightly
+    more than the ConvLSTM without inputs (2.9 % against 2.6 %).
+- **Unchanged:** the pooled and gated networks still add nothing, and no exogenous block helps.
+
 **Model round 1** (surface as the only input; models and hyperparameters fixed before any
 result). Same 1,444 days; Diebold-Mariano against persistence, with p-values also Holm-adjusted
 over the seven models compared:
@@ -84,12 +109,12 @@ over the seven models compared:
 |---|---|---|---|---|---|---|---|
 | Persistence | 0.4597 | 0.8277 | — | — | — | — | — |
 | AR(1) per point, 252 days, Huber | 0.4571 | 0.8218 | −0.6 % | +0.014 | 0.215 | 0.430 | 0.224 |
-| 3D CNN, shared head | 0.4546 | 0.8241 | −1.1 % | +0.009 | 0.058 | 0.233 | 0.617 |
-| 3D CNN, dense head | 0.4546 | 0.8231 | −1.1 % | +0.011 | 0.104 | 0.312 | 0.594 |
-| LSTM (1 layer, 64 units) | 0.4559 | 0.8239 | −0.8 % | +0.009 | 0.304 | 0.430 | 0.669 |
-| ConvLSTM (16 channels, 3×3) | 0.4528 | 0.8168 | −1.5 % | +0.026 | 0.028 | 0.138 | 0.258 |
-| Ensemble CNN + AR(1), equal weights | 0.4534 | 0.8180 | −1.4 % | +0.024 | 0.003 | 0.019 | 0.097 |
-| Ensemble CNN + LSTM + ConvLSTM + AR(1) | 0.4520 | 0.8162 | −1.7 % | +0.028 | 0.003 | 0.019 | 0.118 |
+| 3D CNN, shared head | 0.4549 | 0.8238 | −1.1 % | +0.010 | 0.071 | 0.284 | 0.585 |
+| 3D CNN, dense head | 0.4547 | 0.8221 | −1.1 % | +0.014 | 0.113 | 0.340 | 0.548 |
+| LSTM (1 layer, 64 units) | 0.4569 | 0.8251 | −0.6 % | +0.006 | 0.486 | 0.486 | 0.800 |
+| ConvLSTM (16 channels, 3×3) | 0.4532 | 0.8173 | −1.4 % | +0.025 | 0.029 | 0.143 | 0.278 |
+| Ensemble CNN + AR(1), equal weights | 0.4534 | 0.8179 | −1.4 % | +0.024 | 0.003 | 0.022 | 0.091 |
+| Ensemble CNN + LSTM + ConvLSTM + AR(1) | 0.4523 | 0.8166 | −1.6 % | +0.027 | 0.005 | 0.027 | 0.146 |
 
 The two ensembles are the first forecasts to beat persistence significantly after correcting for
 multiple comparisons (absolute loss); under squared loss no model is significant. The ConvLSTM
@@ -107,20 +132,20 @@ and over the three variants of each network against that network:
 
 | Model | MAE | MAE vs persistence | DM p vs persistence (abs.) | Holm p | DM p vs same network without inputs (abs.) |
 |---|---|---|---|---|---|
-| 3D CNN, shared head | 0.4544 | −1.1 % | 0.052 | — | — |
-| + calendar | 0.4554 | −0.9 % | 0.119 | 0.227 | 0.504 (worse) |
-| + underlying | 0.4543 | −1.2 % | 0.042 | 0.179 | 0.924 |
-| + calendar + underlying | 0.4542 | −1.2 % | 0.036 | 0.179 | 0.877 |
-| ConvLSTM | 0.4527 | −1.5 % | 0.025 | — | — |
-| + calendar | 0.4548 | −1.1 % | 0.114 | 0.227 | 0.184 (worse) |
-| + underlying | 0.4540 | −1.2 % | 0.048 | 0.179 | 0.387 (worse) |
-| + calendar + underlying | 0.4537 | −1.3 % | 0.026 | 0.156 | 0.578 (worse) |
+| 3D CNN, shared head | 0.4548 | −1.1 % | 0.065 | — | — |
+| + calendar | 0.4554 | −0.9 % | 0.107 | 0.213 | 0.686 (worse) |
+| + underlying | 0.4543 | −1.2 % | 0.043 | 0.191 | 0.747 |
+| + calendar + underlying | 0.4542 | −1.2 % | 0.032 | 0.190 | 0.720 |
+| ConvLSTM | 0.4531 | −1.4 % | 0.026 | — | — |
+| + calendar | 0.4547 | −1.1 % | 0.123 | 0.213 | 0.240 (worse) |
+| + underlying | 0.4541 | −1.2 % | 0.054 | 0.191 | 0.468 (worse) |
+| + calendar + underlying | 0.4542 | −1.2 % | 0.038 | 0.191 | 0.506 (worse) |
 
 Neither block improves on the same network without it, and no model is significant under squared
 loss. The underlying block shifts the gains from the short end to the long end of the surface
-(−1.1 % at 24 months against −0.4 % for the CNN alone, but −1.3 % instead of −1.7 % at 30 days).
+(−1.1 % at 24 months against −0.5 % for the CNN alone, but −1.3 % instead of −1.6 % at 30 days).
 On the day of a scheduled payrolls release persistence errs more (MAE 0.57 against 0.44 on days
-with no scheduled event) and every network does worse than persistence there (+0.9 % to +3.2 %
+with no scheduled event) and every network does worse than persistence there (+0.4 % to +3.4 %
 MAE, 69 days); the calendar block does not change this consistently.
 
 **Model round 3a** (cross-asset inputs from the first Bloomberg download), same linear branch,
@@ -133,20 +158,21 @@ persistence and over the five variants of each network against that network (abs
 
 | Inputs | CNN: MAE vs persistence | DM p vs CNN alone (Holm) | ConvLSTM: MAE vs persistence | DM p vs ConvLSTM alone (Holm) |
 |---|---|---|---|---|
-| none (round 1) | −1.1 % | — | −1.5 % | — |
-| rates | +0.3 % | 0.001 (0.004), worse | +0.1 % | < 0.001 (0.001), worse |
-| credit | −0.7 % | 0.234 (0.602) | −0.3 % | 0.026 (0.053), worse |
-| cross-asset vol | −0.7 % | 0.201 (0.602) | −0.4 % | 0.004 (0.012), worse |
-| sectors | −0.9 % | 0.304 (0.602) | −1.2 % | 0.330 (0.330) |
-| all four | +0.0 % | 0.017 (0.070), worse | +0.5 % | 0.001 (0.004), worse |
+| none (round 1) | −1.1 % | — | −1.4 % | — |
+| rates | +0.3 % | 0.002 (0.009), worse | +0.3 % | < 0.001 (0.001), worse |
+| credit | −0.6 % | 0.268 (0.554) | −0.1 % | 0.022 (0.044), worse |
+| cross-asset vol | −0.6 % | 0.185 (0.554) | −0.3 % | 0.003 (0.009), worse |
+| sectors | −0.9 % | 0.502 (0.554) | −1.0 % | 0.230 (0.230) |
+| all four | −0.0 % | 0.039 (0.155), worse | +0.5 % | 0.001 (0.005), worse |
 
 No block helps and several make the networks significantly worse; none of the ten runs beats
 persistence significantly. The damage is largest early in the test period and fades as the
-training window grows (the ConvLSTM with rates loses 1.9 % against persistence in 2022 and gains
-3.0 % in 2026), the pattern of a linear map fitted on a short history whose relations do not hold
+training window grows (the ConvLSTM with rates loses 2.1 % against persistence in 2022 and gains
+2.9 % in 2026), the pattern of a linear map fitted on a short history whose relations do not hold
 in the next regime (2019-2020 for the first refits, then the 2022 hiking cycle). On the 5 % of
 days with the largest moves of the 30-day ATM vol (73 days, persistence MAE 1.96 against 0.38 on
-the rest) the ConvLSTM without exogenous inputs gains 3.0 %, more than any variant with them.
+the rest) the ConvLSTM without exogenous inputs gains 2.6 %; only the rates variant gains more
+(2.9 %), and the other blocks gain 0.5-1.8 %.
 
 **Regularised exogenous branch** (a follow-up motivated by round 3a, so exploratory: it was
 designed after seeing results on this test period). Two changes to the branch, fixed before the
@@ -163,18 +189,18 @@ persistence and over the four variants of each network against that network (abs
 
 | Inputs | CNN: MAE vs persistence | DM p vs CNN alone (Holm) | ConvLSTM: MAE vs persistence | DM p vs ConvLSTM alone (Holm) |
 |---|---|---|---|---|
-| none (round 1) | −1.1 % | — | −1.5 % | — |
-| rates, unregularised (round 3a) | +0.3 % | 0.001, worse | +0.1 % | < 0.001, worse |
-| rates, robust | +0.0 % | 0.001 (0.005), worse | −0.3 % | < 0.001 (0.002), worse |
-| rates, ridge | −1.0 % | 0.360 (0.918) | −1.2 % | 0.056 (0.167) |
-| all, robust | −0.9 % | 0.660 (0.918) | −0.6 % | 0.079 (0.167) |
-| all, ridge | −0.9 % | 0.306 (0.918) | −1.4 % | 0.248 (0.248) |
+| none (round 1) | −1.1 % | — | −1.4 % | — |
+| rates, unregularised (round 3a) | +0.3 % | 0.002, worse | +0.3 % | < 0.001, worse |
+| rates, robust | −0.0 % | 0.003 (0.010), worse | −0.2 % | < 0.001 (0.003), worse |
+| rates, ridge | −0.9 % | 0.317 (0.950) | −1.1 % | 0.082 (0.170) |
+| all, robust | −0.8 % | 0.528 (0.950) | −0.5 % | 0.057 (0.170) |
+| all, ridge | −0.9 % | 0.428 (0.950) | −1.2 % | 0.107 (0.170) |
 
 Robust scaling alone does not remove the damage of the rates block; the ridge penalty does (rates
-with ridge against rates unregularised: −1.3 % MAE for both networks, p < 0.002). The penalty
-brings the exogenous runs back to the level of the networks without them, but not beyond: no
-variant beats its base network, and none beats persistence after the Holm adjustment (best: the
-ConvLSTM with all blocks and ridge, −1.4 %, p = 0.047, Holm 0.37). The validation split mostly
+with ridge against rates unregularised: −1.1 % MAE for the CNN and −1.4 % for the ConvLSTM,
+p ≤ 0.002). The penalty brings the exogenous runs back to the level of the networks without them,
+but not beyond: no variant beats its base network, and none beats persistence after the Holm
+adjustment (best: the ConvLSTM with all blocks and ridge, −1.2 %, p = 0.077, Holm 0.61). The validation split mostly
 chooses strong penalties (0.1 or 1) from 2021 to 2025, i.e. it largely switches the branch off,
 and weak or no penalty in the 2026 refits. That is the expected pattern if the exogenous
 relations need a long history, but nine refits are no evidence; it is a hypothesis for the
@@ -186,15 +212,16 @@ the earlier rounds, fixed before its own runs; 1,444 days).
 *Diagnostics on the saved forecasts* (`python -m volsurf.diagnose`), with tests suited to nested
 models (Clark-West) and to state-dependent performance (Giacomini-White):
 - Persistence is nested in every model, and under Clark-West every network beats it (CNN p = 0.008,
-  ConvLSTM p = 0.003, one-sided), although Diebold-Mariano under absolute loss does not reach 5 % for
-  the single networks. Detecting a 1 % MAE gain over persistence with 80 % power would take about
-  4,000-5,300 days; the test period has 1,444.
+  ConvLSTM p = 0.005, one-sided), although Diebold-Mariano under absolute loss does not reach 5 % for
+  the CNN. Detecting a 1 % MAE gain over persistence with 80 % power would take about
+  3,900-4,700 days; the test period has 1,444.
 - Against the same network without exogenous inputs the comparison is far less noisy: about
-  300-1,500 days suffice for a 1 % gain. The regularised exogenous runs gain nothing there, so any
+  300-2,700 days suffice for a 1 % gain. The regularised exogenous runs gain nothing there, so any
   gain they bring is below roughly 1 %.
 - Their damage concentrates on calm days: in the lowest tercile of the trailing 21-day mean absolute
-  change of the 30-day ATM vol (known before each forecast), the ridge variants lose about 0.9 % to
-  their base network (p 0.001-0.01), and they are neutral in the highest tercile.
+  change of the 30-day ATM vol (known before each forecast), the ridge variants lose 0.4-1.0 % to
+  their base network (p 0.003-0.24, three of the four below 0.05), and they are neutral in the
+  highest tercile.
 
 *New runs.* Two extra input channels with the level minus its 22- and 66-day means (*memory*); a
 deterministic option-market calendar for the next session (calendar-day gap, monthly and quarterly
@@ -206,26 +233,27 @@ Clark-West as the secondary test for nested pairs):
 
 | Run | MAE vs persistence | DM p (Holm) | MAE vs twin | DM p vs twin (Holm) | CW p vs twin (Holm) |
 |---|---|---|---|---|---|
-| CNN + memory | −1.2 % | 0.092 (0.213) | −0.0 % | 0.919 (1.000) | 0.062 (0.374) |
-| ConvLSTM + memory | −1.0 % | 0.185 (0.213) | +0.6 % | 0.117 (0.821) | 0.856 (1.000) |
-| CNN + option calendar | −1.4 % | 0.025 (0.147) | −0.3 % | 0.221 (1.000) | < 0.001 (< 0.001) |
-| ConvLSTM + option calendar | −1.6 % | 0.026 (0.147) | −0.1 % | 0.790 (1.000) | 0.002 (0.017) |
-| CNN + session | −1.1 % | 0.071 (0.213) | −0.0 % | 0.922 (1.000) | 0.006 (0.040) |
-| ConvLSTM + session | −1.4 % | 0.030 (0.147) | +0.1 % | 0.586 (1.000) | 0.259 (1.000) |
+| CNN + memory | −1.1 % | 0.092 (0.277) | −0.1 % | 0.792 (1.000) | 0.058 (0.404) |
+| ConvLSTM + memory | −0.9 % | 0.199 (0.277) | +0.5 % | 0.128 (0.893) | 0.849 (1.000) |
+| CNN + option calendar | −1.3 % | 0.048 (0.214) | −0.2 % | 0.442 (1.000) | < 0.001 (< 0.001) |
+| ConvLSTM + option calendar | −1.4 % | 0.043 (0.214) | +0.0 % | 0.993 (1.000) | < 0.001 (0.002) |
+| CNN + session | −1.0 % | 0.110 (0.277) | +0.1 % | 0.762 (1.000) | 0.318 (1.000) |
+| ConvLSTM + session | −1.4 % | 0.024 (0.142) | +0.0 % | 0.990 (1.000) | 0.135 (0.810) |
 | Factor model | +3.0 % | < 0.001 (< 0.001), worse | — | — | — |
 | Factor model + all exogenous blocks | +4.6 % | < 0.001 (< 0.001), worse | +1.6 % | 0.004 (0.034), worse | 0.192 (0.959) |
-| 0.5 persistence + 0.5 four-model ensemble | −1.1 % | < 0.001 (< 0.001) | +0.6 % | 0.046 (0.370) | 0.468 (1.000) |
-| Six-model ensemble (four models + two ridge-exogenous networks) | −1.7 % | 0.005 (0.032) | +0.0 % | 0.634 (1.000) | 0.421 (1.000) |
+| 0.5 persistence + 0.5 four-model ensemble | −1.1 % | < 0.001 (0.001) | +0.6 % | 0.063 (0.500) | 0.448 (1.000) |
+| Six-model ensemble (four models + two ridge-exogenous networks) | −1.6 % | 0.006 (0.043) | +0.0 % | 0.698 (1.000) | 0.424 (1.000) |
 
 Twins: the network without inputs; the factor model without exogenous inputs; the four-model
 ensemble of round 1.
 
 - No new input improves on its twin under the primary test. Under Clark-West the option calendar is
-  significant for both networks and the session split for the CNN: the population coefficients of
-  these branches are not zero, but the gain does not survive estimation noise in MAE. On the short
-  end (30 days to 3 months), where the calendar should act, the gain over the twin is at most
-  −0.4 % (p 0.19). The validation split chooses the strongest penalty in about half the refits.
-- Longer memory does not help: the ConvLSTM gets worse (+0.6 %, not significant).
+  significant for both networks: the population coefficients of the branch are not zero, but the
+  gain does not survive estimation noise in MAE. (The session split was also significant for the CNN
+  in the first runs, Holm p = 0.040, and is not after the re-run.) On the short end (30 days to
+  3 months), where the calendar should act, the gain over the twin is at most −0.3 % (p 0.39). The
+  validation split chooses the strongest penalty in about half the refits.
+- Longer memory does not help: the ConvLSTM gets worse (+0.5 %, not significant).
 - The factor model loses to persistence and to the AR(1). Its validation split always chose the
   largest penalty of the grid; rerun outside this round with a grid up to 10⁶, it chooses the largest
   penalty in 41 of 70 refits and ends at persistence (+0.2 %): the factor regressors carry no usable
@@ -247,29 +275,48 @@ against persistence:
 | Window | Model | MAE vs persistence | CW p (Holm) | DM p, abs. (Holm) | Days for 1 % at 80 % power |
 |---|---|---|---|---|---|
 | 2008-2026 (4,575 days) | AR(1) Huber, 252 days | −0.50 % | < 0.001 (< 0.001) | 0.071 (0.071) | 2,801 |
-| | CNN | −0.83 % | < 0.001 (< 0.001) | 0.030 (0.061) | 5,318 |
-| | ConvLSTM | **−1.17 %** | < 0.001 (< 0.001) | **< 0.001 (< 0.001)** | 2,508 |
+| | CNN | −0.88 % | < 0.001 (< 0.001) | 0.021 (0.042) | 5,158 |
+| | ConvLSTM | **−1.05 %** | < 0.001 (< 0.001) | **< 0.001 (< 0.001)** | 2,258 |
 | 2021-2026 (1,444 days) | AR(1) Huber, 252 days | −0.57 % | 0.003 (0.006) | 0.215 (0.215) | 2,387 |
-| | CNN | −1.59 % | 0.008 (0.008) | 0.012 (0.024) | 4,538 |
-| | ConvLSTM | −1.57 % | < 0.001 (0.002) | 0.002 (0.006) | 2,971 |
+| | CNN | −1.44 % | 0.010 (0.010) | 0.026 (0.052) | 4,739 |
+| | ConvLSTM | −1.59 % | < 0.001 (0.002) | 0.002 (0.005) | 2,927 |
 
 Persistence MAE: 0.549 over 2008-2026, 0.460 over 2021-2026 (as before).
 
 - **With enough test days the ConvLSTM is more accurate than persistence**, not only better under
-  the nested-model test: −1.2 % over 18.8 years, Diebold-Mariano p < 0.001 after Holm, with 4,575
-  days against the 2,508 needed for a 1 % gain. The CNN and the AR(1) beat persistence under
-  Clark-West but not under Diebold-Mariano after Holm.
-- The ConvLSTM also beats the AR(1) (−0.7 %, DM p = 0.019); the CNN does not (−0.3 %, p = 0.37), and
-  the ConvLSTM against the CNN is −0.3 % (p = 0.21).
-- More history helps the CNN on 2021-2026: −1.6 % against −1.1 % when trained from 2019 (−0.5 %
-  between the two, DM p = 0.23, CW p = 0.004). The ConvLSTM barely changes (−1.6 % against −1.5 %).
-  Both become significant against persistence after Holm on 2021-2026, which they were not before.
-- The gain is spread over the term structure (ConvLSTM: −1.7 % at 30 days to −0.7 % at 24 months),
-  grows with the ex-ante vol state (ConvLSTM: −0.3 %, −0.9 % and −1.8 % by tercile) and is negative
-  in few years (ConvLSTM: worse than persistence only in 2010, 2013 and 2016, by at most 0.7 %).
-- Robust to leaving out 2008-2009 (from 2010: CNN −1.1 %, ConvLSTM −1.1 %, both DM p ≤ 0.002 after
-  Holm) and to leaving out every day that touches a flat-extrapolated point (3,999 days: −0.8 % and
-  −1.2 %, the ConvLSTM DM p < 0.001).
+  the nested-model test: −1.0 % over 18.8 years, Diebold-Mariano p < 0.001 after Holm, with 4,575
+  days against the 2,258 needed for a 1 % gain. The CNN is too, at the margin (DM p = 0.042 after
+  Holm; 0.061 in the first runs). The AR(1) beats persistence under Clark-West only.
+- The ConvLSTM also beats the AR(1) (−0.6 %, DM p = 0.050); the CNN does not (−0.4 %, p = 0.30), and
+  the ConvLSTM against the CNN is −0.2 % (p = 0.48).
+- More history helps the CNN on 2021-2026: −1.4 % against −1.1 % when trained from 2019 (−0.4 %
+  between the two, DM p = 0.33, CW p = 0.009). The ConvLSTM barely changes (−1.6 % against −1.4 %).
+  On 2021-2026 the long ConvLSTM is significant against persistence under Diebold-Mariano after Holm;
+  the long CNN only under Clark-West (DM Holm p = 0.052).
+- The gain is spread over the term structure (ConvLSTM: −1.6 % at 30 days to −0.6 % at 24 months),
+  grows with the ex-ante vol state (ConvLSTM: −0.3 %, −0.9 % and −1.5 % by tercile) and is negative
+  in few years (ConvLSTM: worse than persistence in 2009, 2010, 2013, 2014, 2016 and 2017, by at most
+  0.8 %).
+- Robust to leaving out 2008-2009 (from 2010: CNN −1.0 %, ConvLSTM −1.0 %, both DM p ≤ 0.005 after
+  Holm) and to leaving out every day that touches a flat-extrapolated point (3,999 days: −0.9 % and
+  −1.1 %, the ConvLSTM DM p < 0.001).
+- It also holds on 2008-2020 alone (3,131 days), which does not overlap the 2021-2026 period on which
+  the models were designed: ConvLSTM −0.85 % (DM p = 0.009 after Holm), CNN −0.67 % (p = 0.29).
+
+*Roll-down baselines* (added after an external audit). Two ex-ante baselines move each
+constant-maturity point along the previous close's term structure by the calendar-day gap to the
+next session:
+- *total variance*: interpolate the total variance at the rolled maturity;
+- *forward variance*: also subtract the variance elapsed at the short end.
+
+With no expected spot move, sticky-strike and sticky-delta give the same forecast, so these are the
+sticky baselines of the plan (`models/baselines.py` explains why). Against persistence they change
+MAE by:
+- 2008-2026 (4,592 days): −0.15 % (DM p = 0.020) and +0.15 % (p = 0.19);
+- 2021-2026: −0.38 % (p < 0.001) and +0.07 % (p = 0.70).
+
+The networks also beat the better of the two (total variance) on 2008-2026: ConvLSTM −0.9 %
+(DM p < 0.001), CNN −0.7 % (p = 0.044).
 
 **Follow-ups on the long sample** (pre-registered while the long runs were still training).
 
@@ -280,26 +327,26 @@ three models within each index:
 
 | Index (days, persistence MAE) | AR(1): MAE vs pers., DM p (Holm) | CNN | ConvLSTM |
 |---|---|---|---|
-| SPX 2013-2026 (3,316, 0.48) | −0.6 %, 0.056 | −1.2 %, 0.008 | −1.2 %, < 0.001 |
+| SPX 2013-2026 (3,316, 0.48) | −0.6 %, 0.056 | −1.1 %, 0.019 | −1.1 %, < 0.001 |
 | NDX 2013-2026 (2,937, 0.58) | −0.8 %, 0.011 | −1.3 %, < 0.001 | −1.0 %, < 0.001 |
-| RUT 2013-2026 (3,456, 0.52) | −0.4 %, 0.18 | −1.0 %, 0.002 | −0.9 %, 0.002 |
+| RUT 2013-2026 (3,456, 0.52) | −0.4 %, 0.18 | −1.0 %, 0.003 | −0.9 %, 0.003 |
 
 - The gain of the networks replicates on both indices with hyperparameters chosen on the SPX:
-  1.0-1.3 % of MAE, significant under Diebold-Mariano after Holm (and under Clark-West, p < 0.01).
+  0.9-1.3 % of MAE, significant under Diebold-Mariano after Holm (and under Clark-West, p < 0.01).
   As on the SPX it is largest at 30 days and in the most volatile tercile.
-- Under squared loss the AR(1) does better than the networks on NDX (R² OOS 0.055 against 0.027 and
-  0.012): the networks are trained with a Huber loss and win on absolute errors.
+- Under squared loss the AR(1) does better than the networks on NDX (R² OOS 0.055 against 0.025 and
+  0.013): the networks are trained with a Huber loss and win on absolute errors.
 
-*Seed noise.* The long CNN retrained with seeds 5-9 instead of 0-4: −0.9 % against persistence on
-2008-2026 (−0.8 % before) and −1.5 % on 2021-2026 (−1.6 %); the two runs differ by 0.07 %
-(DM p = 0.51). The same check on the ConvLSTM: −1.1 % on 2008-2026 (−1.2 % before, DM p < 0.001
-against persistence for both) and −1.7 % on 2021-2026 (−1.6 %); the two runs differ by 0.1 %, which is
-detectable (DM p = 0.019) because their forecasts are so close. Run-to-run noise is about a tenth of
-the gain; averaging the two runs (10 seeds) gives −0.9 % (CNN) and −1.1 % (ConvLSTM) on 2008-2026.
+*Seed noise.* The long CNN retrained with seeds 5-9 instead of 0-4: −1.0 % against persistence on
+2008-2026 (−0.9 % with seeds 0-4) and −1.6 % on 2021-2026 (−1.5 %); the two runs differ by 0.17 %
+(DM p = 0.11). The same check on the ConvLSTM: −1.1 % on 2008-2026 (−1.1 %, DM p < 0.001 against
+persistence for both) and −1.6 % on 2021-2026 (−1.6 %); the two runs differ by 0.02 % (p = 0.68).
+Run-to-run noise is at most about a sixth of the gain; averaging the two runs (10 seeds) gives −1.0 %
+(CNN) and −1.1 % (ConvLSTM) on 2008-2026.
 
 *Rolling 10-year window.* Training on the last 2,520 days instead of an expanding window (the two
-coincide until 2015). On 2015-2026 (2,956 days) the rolling CNN is 0.4 % better than its expanding
-twin (DM p = 0.21) and the rolling ConvLSTM 0.2 % worse (p = 0.27): no evidence that the oldest data
+coincide until 2015). On 2015-2026 (2,956 days) the rolling CNN is 0.5 % better than its expanding
+twin (DM p = 0.10) and the rolling ConvLSTM 0.1 % worse (p = 0.54): no evidence that the oldest data
 help or hurt.
 
 **Pooled training on the three indices** (pre-registered). One network trained on the pairs of SPX,
@@ -311,16 +358,17 @@ forecasts all three indices, `configs/pooled/`). Against the single-index networ
 
 | Index (days) | CNN: pooled vs single, DM p | ConvLSTM | Pooled vs persistence: CNN, ConvLSTM |
 |---|---|---|---|
-| SPX (3,333) | +0.12 %, 0.67 | +0.20 %, 0.15 | −1.1 %, −1.0 % (DM p ≤ 0.004) |
-| NDX (3,053) | +0.11 %, 0.53 | +0.00 %, 1.00 | −1.3 %, −1.2 % (p ≤ 0.001) |
-| RUT (3,458) | +0.19 %, 0.44 | −0.07 %, 0.61 | −0.8 %, −1.0 % (p ≤ 0.02) |
+| SPX (3,333) | +0.08 %, 0.83 | +0.01 %, 0.94 | −1.0 %, −1.2 % (DM p ≤ 0.02) |
+| NDX (3,053) | +0.17 %, 0.53 | −0.12 %, 0.34 | −1.2 %, −1.3 % (p ≤ 0.004) |
+| RUT (3,458) | +0.14 %, 0.61 | −0.08 %, 0.57 | −0.8 %, −1.0 % (p ≤ 0.023) |
 
-- No difference on any index. All six are the size of the seed noise: retraining the SPX networks
-  with seeds 5-9 moves them by 0.08 % (CNN) and 0.04 % (ConvLSTM) on the same days.
+- No difference on any index. All six are within the seed noise: retraining the long CNN with
+  seeds 5-9 moves it by 0.17 % on 2008-2026.
 - The pooled networks still beat persistence about as much as the single-index ones did. The
-  pooled ConvLSTM is 0.4 % better than the AR(1) on the SPX (p = 0.30).
-- With 2.3 times the data and no change, sample size does not limit these networks. The ceiling of
-  about 1 % over persistence comes from the information in the last five surfaces.
+  pooled ConvLSTM is 0.5 % better than the AR(1) on the SPX (p = 0.18).
+- With 2.3 times the data and no change, sample size does not appear to limit these networks.
+  Whether what is left is a limit of the information in the last five surfaces or of the
+  architecture, this test cannot tell.
 
 **Regime gate** (pre-registered). The forecast gain over persistence grows with the vol state, so
 the state might change how the networks should map the surface to the forecast. The 1x1 head gets
@@ -333,17 +381,20 @@ Frozen hyperparameters, SPX 2008-2026 (4,592 days), DM on absolute loss
 
 | Comparison | CNN | ConvLSTM |
 |---|---|---|
-| Gated vs base network | +0.30 %, p = 0.13 | +0.08 %, p = 0.40 |
-| Gated vs constant-gate control (the regime information) | +0.29 %, p = 0.14 | −0.07 %, p = 0.20 |
-| Control vs base network | +0.00 %, p = 0.97 | +0.15 %, p = 0.11 |
-| Gated vs persistence | −0.6 %, p = 0.21 | −1.1 %, p < 0.001 |
+| Gated vs base network | +0.11 %, p = 0.53 | −0.05 %, p = 0.63 |
+| Gated vs constant-gate control (the regime information) | +0.32 %, p = 0.09 | −0.05 %, p = 0.42 |
+| Control vs base network | −0.21 %, p = 0.047 | −0.00 %, p = 0.99 |
+| Gated vs persistence | −0.8 %, p = 0.07 | −1.1 %, p < 0.001 |
 
 - The gate does not help either network. The pre-registered rule closes the line: the gated model
   had to beat its control by at least 0.3 %.
-- It does not help on calm days either, where the base networks are weakest: −0.1 % for both
-  (p ≥ 0.32). The gated CNN loses 0.7 % in the most volatile tercile (p = 0.07).
-- The gate does not collapse onto one expert: its mean weights stay near one third. On 2021-2026 both
-  gated networks are 0.2 % better than the base ones (p = 0.27 and 0.09), within the seed noise.
+- It does not help on calm days either, where the base networks are weakest: −0.1 % and −0.0 %
+  (p ≥ 0.34). The gated CNN loses 0.7 % to its control in the most volatile tercile (p = 0.05).
+- The constant-gate control of the CNN, which only adds three heads, is 0.2 % better than the base
+  network (p = 0.047, not adjusted), about the seed noise.
+- The gate does not collapse onto one expert: its mean weights stay near one third. On 2021-2026 the
+  gated CNN is 0.4 % better than the base one (p = 0.03), but so is its control (0.3 %, p = 0.06):
+  the extra heads, not the regime information. The gated ConvLSTM is 0.2 % better (p = 0.23).
 - The state of the surface at the close is already in the networks' level channel. Mapping it
   through a gate adds nothing.
 
@@ -351,8 +402,8 @@ Frozen hyperparameters, SPX 2008-2026 (4,592 days), DM on absolute loss
 AVGO, TSLA, BRK/B and JPM mapped to the trading day that reacts to them: the next day after the
 close, the same day before the open (`volsurf.events`, `scripts/earnings_event_study.py`). On those
 days (about 30 a year) the 30-day ATM falls slightly against other days. Its standardised change
-differs by −0.14 (p = 0.07, 2005-2020). The long ConvLSTM's error there differs by −0.11 vol points
-(p = 0.35, 2008-2020), and its absolute error is the same as on other days. There is no
+differs by −0.14 (p = 0.07, 2005-2020). The long ConvLSTM's error there differs by −0.12 vol points
+(p = 0.34, 2008-2020), and its absolute error is the same as on other days. There is no
 dose-response with the number of reports. The pre-registered rule (an error difference with
 p < 0.05 and at least 0.05 vol points) is not met, so no earnings input is built. Practitioner
 reports agree: the effect of one report lands in the weekly expiry that brackets it, and at 30 days
@@ -372,7 +423,7 @@ PX_LAST is the exchange settlement.
 **Economic value** (pre-registered). Does the forecast pay for trading costs?
 - *Break-even on the Bloomberg marks* (`volsurf.economics`, `scripts/break_even.py`). Holding
   `sign(forecast change)` units of vega for a day at the 30-day ATM point:
-  - ConvLSTM: right 54 % of the time, 0.16 vol points a day, break-even cost 0.29 vol points per
+  - ConvLSTM: right 54 % of the time, 0.14 vol points a day, break-even cost 0.26 vol points per
     unit of vega traded (2008-2026);
   - CNN: break-even 0.27;
   - AR(1): break-even 0.03.
@@ -381,12 +432,16 @@ PX_LAST is the exchange settlement.
 - *Real quotes* (`volsurf.straddles`, `scripts/straddle_backtest.py`). Each day of 2021-2026 the
   ConvLSTM buys or sells the ~30-day ATM straddle (sign of the forecast, one unit of vega), hedges
   delta with the forward and closes the next day. Quotes are SPXW bid and ask at 17:00 ET.
+  The contract is chosen at entry from that day's quotes alone: the expiry nearest to 30 days, then
+  the strike nearest to the parity forward. On 50 of the 1,446 entry days that contract has no valid
+  exit quote, and those days are left out. (The first version chose among contracts quoted on both
+  days, which used the exit day; correcting it changed 49 trades and no conclusion.)
 
-| Signal (1,445 days) | Vega-only P&L on the 17:00 quote IV | Straddle, mid | Straddle, 0.5 × half-spread | Straddle, bid/ask |
+| Signal (1,396 days) | Vega-only P&L on the 17:00 quote IV | Straddle, mid | Straddle, 0.5 × half-spread | Straddle, bid/ask |
 |---|---|---|---|---|
-| ConvLSTM | +0.11 (t = 5.4) | +0.04 (t = 1.3) | −0.10 | −0.24 (t = −7.4) |
-| ConvLSTM, 10 % largest signals | +0.03 (t = 3.5) | +0.02 | +0.00 | −0.02 |
-| Always short (no signal) | — | +0.04 (t = 1.5) | −0.10 | −0.23 |
+| ConvLSTM | +0.11 (t = 5.4) | +0.02 (t = 0.8) | −0.11 | −0.25 (t = −7.9) |
+| ConvLSTM, 10 % largest signals | +0.04 (t = 3.6) | +0.03 | +0.01 | −0.02 |
+| Always short (no signal) | — | +0.05 (t = 1.7) | −0.09 | −0.23 |
 
   Values are vol points per day per unit of entry vega.
 
@@ -395,8 +450,12 @@ PX_LAST is the exchange settlement.
   not Bloomberg's IVOL_MID, which is taken from the same pre-close snapshot as OVDV. It earns
   +0.11 vol points a day with the right sign, an annualised Sharpe of 2.2 before costs. The AR(1)
   has none of this.
-- A one-day straddle cannot harvest it. The delta-hedged straddle earns only +0.04 at mid
-  (p = 0.19), because gamma and theta add far more noise than the vega view. Crossing the spread costs
+- Part of it has a simpler explanation. The same vega trade earns +0.06 (t = 3.2) with the forecast
+  lagged one session, and +0.05 (t = 2.8) by betting that the last change of the 30-day ATM point
+  reverts. The network adds about half of its +0.11 on top of that. How much of the reversion is
+  tradeable price and how much is noise shared by marks and quotes is not identified.
+- A one-day straddle cannot harvest it. The delta-hedged straddle earns only +0.02 at mid
+  (p = 0.40), because gamma and theta add far more noise than the vega view. Crossing the spread costs
   about 0.23 vol points a round trip, more than twice the information. Filtering on the largest
   signals brings the loss to about zero, not to a gain.
 - This is the standard result of the literature (Gonçalves and Guidolin 2006; Bernales and Guidolin
@@ -418,16 +477,18 @@ PX_LAST is the exchange settlement.
 
 | Book, monthly roll | Mid | Half spread | Full spread |
 |---|---|---|---|
-| Constant short | +0.043 (t = 1.5) | +0.037 | +0.032 |
-| Sized by the ConvLSTM | +0.065 | +0.033 | +0.001 |
-| Sized minus constant | +0.022 (p = 0.30) | −0.004 | −0.031 (p = 0.15) |
+| Constant short | +0.047 (t = 1.7) | +0.041 | +0.036 |
+| Sized by the ConvLSTM | +0.067 | +0.035 | +0.002 |
+| Sized minus constant | +0.020 (p = 0.36) | −0.007 | −0.034 (p = 0.12) |
 
 Values are vol points per day per unit of vega.
 
 - **The sizer does not pay.**
   - Before costs, the timing adds about +0.02 a day (not significant).
-  - The size changes by 0.43 units a day on average, and paying the half-spread on that costs about
+  - The size changes by 0.44 units a day on average, and paying the half-spread on that costs about
     0.05 a day.
+  - Selling less on average is not what costs: against a constant book of the same average size
+    (0.80 units), the sized book still loses 0.027 a day at full spread (t = −1.1).
   - The primary test (full spread, monthly roll) fails. Halving the sensitivity (`1 − z/2`) and a
     stop-selling gate (no position when `z > 1`) do not pass either.
 - **It also adds tail risk.**
@@ -454,11 +515,11 @@ uv.lock
 Every model runs under one walk-forward protocol, implemented once in `src/volsurf/`:
 
 ```
-data.py            named surfaces (spx_v1, spx_v2, ndx_v2, rut_v2); drop the hold-out unless asked
+data.py            named surfaces (spx_v1, spx_v2, ndx_v2, rut_v2); hold-out read only when asked
 dataset.py         build the version-2 surfaces from the raw Bloomberg files (cleaning rules)
 protocol.py        monthly refit schedule and the walk-forward runner
 models/base.py     Forecaster interface: fit(history) and predict_change(history)
-models/baselines.py  persistence and per-point AR(1) with Huber loss
+models/baselines.py  persistence, per-point AR(1) with Huber loss and the roll-down baselines
 models/factor.py   ridge forecasts of PCA factors of the changes with HAR terms
 models/torch_base.py shared network trainer (Huber loss, AdamW, early stopping, seed ensemble)
 models/cnn.py      3D convolutional network over (days × tenor × moneyness)
@@ -494,6 +555,8 @@ config can instead give `pool`, a list of surfaces on the same calendar: one net
 all of them and the run is saved once per surface, as `NAME_SURFACE`.
 `gate_experts = K` adds the regime gate to a CNN (conv head) or ConvLSTM; `gate_constant = true`
 feeds it zeros (the control).
+Scaling statistics are fitted on the optimisation rows of each refit, not on the early-stopping
+split; `scale_rows = "all"` reproduces the runs made before 2026-12-01.
 Dates from 2026-10-08 onwards are a clean hold-out: both commands drop them unless `--holdout` is
 passed.
 
@@ -525,8 +588,9 @@ data/raw/bloomberg/
 
 `python -m volsurf.dataset` builds the version-2 surfaces (`surface_v2_{spx,ndx,rut}.pkl`, with a
 `_flat.pkl` mask of flat-extrapolated points) in `data/processed/`; configs select one with
-`surface = "spx_v2"` (default `spx_v1`, the 2019-2026 SPX surface). NDX and RUT files carry an
-extra `ticker` column.
+`surface = "spx_v2"` (default `spx_v1`, the 2019-2026 SPX surface). Rows from the hold-out start
+(2026-10-08) are written to separate `*_holdout.pkl` files, which are opened only with `--holdout`.
+NDX and RUT files carry an extra `ticker` column.
 
 Each `SPX_IMPVOL_<tenor>.csv` is a daily table (2019-01-02 onwards) with a `date` column and
 one column per moneyness level named `<tenor>_IMPVOL_<m>%MNY_DF`, exactly as Bloomberg returns

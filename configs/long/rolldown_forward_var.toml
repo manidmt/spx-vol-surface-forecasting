@@ -1,0 +1,4 @@
+name = "rolldown_forward_var_long"
+kind = "rolldown_forward_var"
+surface = "spx_v2"
+test_start = "2008-01-01"
