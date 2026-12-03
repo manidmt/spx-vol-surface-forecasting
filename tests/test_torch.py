@@ -34,6 +34,40 @@ def test_untrained_cnn_is_persistence(head):
     assert torch.all(out == 0)
 
 
+def test_linear_cnn_is_affine():
+    torch.manual_seed(0)
+    net = SurfaceCNN(7, 9, channels=4, activation="identity")
+    torch.nn.init.normal_(net.head.weight)  # the zero head would make any network look affine
+    x, y, zero = torch.randn(2, 2, 5, 7, 9), torch.randn(2, 2, 5, 7, 9), torch.zeros(2, 2, 5, 7, 9)
+    with torch.no_grad():
+        f0 = net(zero)
+        combined = net(2.0 * x - 0.5 * y) - f0
+        expected = 2.0 * (net(x) - f0) - 0.5 * (net(y) - f0)
+    torch.testing.assert_close(combined, expected, rtol=1e-4, atol=1e-5)
+    assert not any(isinstance(m, torch.nn.GELU) for m in net.modules())
+
+
+def test_gelu_cnn_is_not_affine():
+    torch.manual_seed(0)
+    net = SurfaceCNN(7, 9, channels=4)
+    torch.nn.init.normal_(net.head.weight)
+    x, zero = torch.randn(2, 2, 5, 7, 9), torch.zeros(2, 2, 5, 7, 9)
+    with torch.no_grad():
+        assert not torch.allclose(net(2.0 * x) - net(zero), 2.0 * (net(x) - net(zero)), rtol=1e-3)
+
+
+def test_make_cnn_passes_the_activation():
+    net = make_cnn("lin", activation="identity").net_factory(7, 9)
+    assert not any(isinstance(m, torch.nn.GELU) for m in net.modules())
+
+
+def test_cnn_rejects_unknown_activation():
+    with pytest.raises(ValueError, match="activation"):
+        SurfaceCNN(7, 9, activation="relu")
+    with pytest.raises(ValueError, match="activation"):
+        make_cnn("x", activation="relu")  # fails at configuration, not at the first fit
+
+
 def test_cnn_no_leakage(synthetic_surface):
     surface = synthetic_surface.loc[:"2020-08-31"]  # three refits
     assert_no_leakage(tiny_cnn, surface, TEST_START, leakage_dates(surface, TEST_START))

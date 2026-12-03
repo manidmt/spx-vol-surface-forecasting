@@ -7,6 +7,8 @@ from torch import nn
 
 from volsurf.models.torch_base import TorchForecaster
 
+ACTIVATIONS = {"gelu": nn.GELU, "identity": nn.Identity}
+
 
 class SurfaceCNN(nn.Module):
     """3D convolutions over (time, tenor, moneyness), mean over time, then a head to the changes.
@@ -19,6 +21,8 @@ class SurfaceCNN(nn.Module):
     ``head="dense"``: a linear layer from the whole feature map, separate weights per point.
     The head starts at zero, so the untrained network forecasts no change (persistence).
     ``in_channels`` is 2 plus the number of surface-memory channels.
+    ``activation="identity"`` drops the non-linearities: the network becomes an affine map of the
+    input window with the same receptive field (the linear twin of the GELU network).
     """
 
     def __init__(
@@ -28,16 +32,20 @@ class SurfaceCNN(nn.Module):
         channels: int = 16,
         head: Literal["conv", "dense"] = "conv",
         in_channels: int = 2,
+        activation: Literal["gelu", "identity"] = "gelu",
     ) -> None:
         super().__init__()
         if head not in ("conv", "dense"):
             raise ValueError(f"head must be 'conv' or 'dense', got {head!r}")
+        if activation not in ACTIVATIONS:
+            raise ValueError(f"activation must be one of {sorted(ACTIVATIONS)}, got {activation!r}")
+        act = ACTIVATIONS[activation]
         # nn.Sequential ≈ keras.Sequential; Conv3d(in, out, 3, padding=1) ≈ Conv3D(out, 3, padding="same")
         self.conv = nn.Sequential(
             nn.Conv3d(in_channels, channels, 3, padding=1),
-            nn.GELU(),
+            act(),
             nn.Conv3d(channels, channels, 3, padding=1),
-            nn.GELU(),
+            act(),
         )
         self.head_type = head
         if head == "conv":
@@ -60,16 +68,18 @@ class SurfaceCNN(nn.Module):
 
 
 def make_cnn(
-    name: str, head: str = "conv", channels: int = 16, memory=(), **trainer_kwargs
+    name: str, head: str = "conv", channels: int = 16, memory=(), activation: str = "gelu", **trainer_kwargs
 ) -> TorchForecaster:
     """Surface CNN forecaster; ``trainer_kwargs`` go to ``TorchForecaster`` (lookback, seeds, ...)."""
     if head != "conv" and trainer_kwargs.get("gate_experts"):
         raise ValueError("the regime gate needs the conv head")
+    if activation not in ACTIVATIONS:
+        raise ValueError(f"activation must be one of {sorted(ACTIVATIONS)}, got {activation!r}")
     in_channels = 2 + len(memory)
     return TorchForecaster(
         name,
         net_factory=lambda n_tenors, n_moneyness: SurfaceCNN(
-            n_tenors, n_moneyness, channels, head, in_channels
+            n_tenors, n_moneyness, channels, head, in_channels, activation
         ),
         memory=memory,
         **trainer_kwargs,
