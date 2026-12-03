@@ -349,6 +349,35 @@ coincide until 2015). On 2015-2026 (2,956 days) the rolling CNN is 0.5 % better 
 twin (DM p = 0.10) and the rolling ConvLSTM 0.1 % worse (p = 0.54): no evidence that the oldest data
 help or hurt.
 
+**Linear twin of the surface CNN** (pre-registered; `scripts/linear_twin.py`). Does the CNN need its
+non-linearity? The twin is the same CNN with the identity in place of its two GELU activations
+(`activation = "identity"`): the same 3×3×3 receptive field, seeds, Huber loss, early stopping and
+monthly refits, so the forecast becomes an affine function of the five-day input window. Primary test
+on 2008-2026: Δ = (MAE twin − MAE CNN) / MAE persistence, with a 95 % moving-block bootstrap interval
+(21-day blocks of whole dates, 10,000 resamples) against a ±0.3 % margin: equivalent if the interval
+lies inside it, a difference if it lies wholly outside, indeterminate otherwise. The other two
+windows are descriptive.
+
+| Window (days) | CNN vs persistence | Linear twin vs persistence | Δ twin − CNN [95 % CI] | Verdict |
+|---|---|---|---|---|
+| 2008-2026 (4,592) | −0.88 % (DM p = 0.020) | −1.18 % (p < 0.001) | −0.30 % [−0.70; +0.09] | indeterminate |
+| 2008-2020 (3,147) | −0.67 % (p = 0.14) | −1.09 % (p < 0.001) | −0.42 % [−0.92; +0.05] | indeterminate |
+| 2021-2026, trained from 2019 (1,445) | −1.08 % (p = 0.065) | −0.46 % (p = 0.41) | +0.62 % [+0.02; +1.24] | indeterminate |
+
+- **The primary test is indeterminate.** The interval rules out the non-linearity being worth 0.3 % or
+  more on the long sample (upper bound +0.09 %), but not the linear twin being better by that much.
+  For scale, the CNN retrained with seeds 5-9 differs from seeds 0-4 by −0.17 % [−0.40; +0.03] on the
+  same measure.
+- **With the long training sample a linear filter does as well as the networks**: −1.18 % against
+  persistence, against −1.06 % for the ConvLSTM on the same days (difference 0.12 %, DM p = 0.47).
+  The gain over persistence there is what a linear convolution over the surface, trained the same
+  way, also gets.
+- **With a short history the non-linearity helps.** In the runs trained from 2019, the twin loses
+  0.6 % to the CNN (DM p = 0.061) and 1.0 % to the ConvLSTM (p = 0.006). On the same 2021-2026 days,
+  the twins trained from 2005 tie (+0.04 % [−0.65; +0.71]), so what hurts the linear twin is the short
+  history, not the period. These last two comparisons were not pre-registered.
+- The ablation is of the CNN; it says nothing about the recurrence of the ConvLSTM.
+
 **Pooled training on the three indices** (pre-registered). One network trained on the pairs of SPX,
 NDX and RUT together, about 2.3 times the training pairs of the SPX alone. Each index keeps its own
 scaling and early-stopping split, and nothing tells the network which index a pair comes from. Same
