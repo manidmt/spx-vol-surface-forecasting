@@ -4,10 +4,13 @@ import pytest
 from scipy import stats
 
 from volsurf.diagnostics import (
+    block_bootstrap_ratio,
     by_state,
     by_year,
     clark_west,
     days_for_power,
+    equivalence,
+    equivalence_verdict,
     giacomini_white,
     newey_west_variance,
     state_instrument,
@@ -131,3 +134,64 @@ def test_giacomini_white_identical_forecasts_is_nan():
     h = pd.DataFrame({"const": 1.0, "x": np.arange(len(e_ref), dtype=float)}, index=e_ref.index)
     w, p, n = giacomini_white(e_ref, e_ref.copy(), h)
     assert np.isnan(w) and np.isnan(p) and n == len(e_ref)
+
+
+def test_block_bootstrap_ratio_point_and_reproducibility():
+    rng = np.random.default_rng(1)
+    num, den = rng.normal(0.1, 1.0, 400), rng.uniform(1.0, 2.0, 400)
+    point, lo, hi = block_bootstrap_ratio(num, den, block=21, n_boot=500, seed=3)
+    assert point == pytest.approx(num.mean() / den.mean())
+    assert lo < point < hi
+    assert block_bootstrap_ratio(num, den, block=21, n_boot=500, seed=3) == (point, lo, hi)
+
+
+def test_block_bootstrap_ratio_width_iid():
+    rng = np.random.default_rng(2)
+    n = 2000
+    num = rng.normal(0.0, 1.0, n)
+    _, lo, hi = block_bootstrap_ratio(num, np.ones(n), block=1, n_boot=4000, seed=0)
+    assert hi - lo == pytest.approx(2 * 1.96 / np.sqrt(n), rel=0.1)
+
+
+def test_block_bootstrap_ratio_widens_with_autocorrelation():
+    rng = np.random.default_rng(3)
+    n, phi = 3000, 0.9
+    eps = rng.normal(size=n)
+    num = np.empty(n)
+    num[0] = eps[0]
+    for t in range(1, n):
+        num[t] = phi * num[t - 1] + eps[t]
+    _, lo1, hi1 = block_bootstrap_ratio(num, np.ones(n), block=1, n_boot=2000, seed=0)
+    _, lo21, hi21 = block_bootstrap_ratio(num, np.ones(n), block=21, n_boot=2000, seed=0)
+    assert (hi21 - lo21) > 2 * (hi1 - lo1)  # long-run sd is ~4.4x the iid sd for phi=0.9
+
+
+@pytest.mark.parametrize("block", [0, 401])
+def test_block_bootstrap_ratio_rejects_bad_block(block):
+    with pytest.raises(ValueError, match="block"):
+        block_bootstrap_ratio(np.ones(400), np.ones(400), block=block)
+
+
+@pytest.mark.parametrize(
+    ("lo", "hi", "verdict"),
+    [
+        (-0.002, 0.002, "equivalent"),
+        (0.004, 0.009, "twin worse"),
+        (-0.009, -0.004, "twin better"),
+        (0.001, 0.005, "indeterminate"),
+        (-0.005, 0.005, "indeterminate"),
+    ],
+)
+def test_equivalence_verdict(lo, hi, verdict):
+    assert equivalence_verdict(lo, hi, margin=0.003) == verdict
+
+
+def test_equivalence_identical_twin_and_worse_twin():
+    e_ref, e = _errors(gain=0.2)
+    same = equivalence(e_ref, e, e.copy(), n_boot=200)
+    assert same["delta"] == 0 and same["ci_lo"] == 0 and same["ci_hi"] == 0
+    assert same["verdict"] == "equivalent"
+    worse = equivalence(e_ref, e, e * 1.1, n_boot=200)
+    expected = (e * 1.1).abs().mean(axis=1).mean() - e.abs().mean(axis=1).mean()
+    assert worse["delta"] == pytest.approx(expected / e_ref.abs().mean(axis=1).mean())
+    assert worse["verdict"] == "twin worse"

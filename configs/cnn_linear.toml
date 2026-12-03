@@ -1,0 +1,9 @@
+name = "cnn_linear"
+kind = "cnn"
+test_start = "2021-01-01"
+
+[params]
+head = "conv"
+activation = "identity"
+lookback = 5
+seeds = 5

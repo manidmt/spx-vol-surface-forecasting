@@ -1,0 +1,10 @@
+name = "cnn_linear_long"
+kind = "cnn"
+surface = "spx_v2"
+test_start = "2008-01-01"
+
+[params]
+head = "conv"
+activation = "identity"
+lookback = 5
+seeds = 5

@@ -10,6 +10,8 @@ over the grid points, as in ``volsurf.metrics.diebold_mariano``.
 - ``giacomini_white``: Giacomini and White (2006) conditional predictive ability for one-step
   forecasts: does the loss differential depend on information known before the forecast?
 - ``days_for_power``: the number of test days needed to detect a given relative MAE gain.
+- ``equivalence``: is a twin model equivalent to a base model within a margin of the reference's
+  MAE? Paired moving-block bootstrap of whole dates (``block_bootstrap_ratio``).
 """
 
 from typing import Literal
@@ -186,3 +188,75 @@ def by_state(e_ref: pd.DataFrame, e: pd.DataFrame, state: pd.Series, maxlags: in
         days = groups.index[groups == label]
         rows[label] = _subset_row(e_ref.loc[days], e.loc[days], maxlags)
     return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def block_bootstrap_ratio(
+    num: np.ndarray,
+    den: np.ndarray,
+    block: int = 21,
+    n_boot: int = 10_000,
+    level: float = 0.95,
+    seed: int = 0,
+) -> tuple[float, float, float]:
+    """``mean(num) / mean(den)`` and its percentile interval from a moving-block bootstrap.
+
+    Blocks of ``block`` consecutive days start uniformly at random (no wrap-around) and are joined
+    until the series is ``len(num)`` long. ``num`` and ``den`` are resampled on the same days, so
+    the ratio keeps their dependence. Returns (point, lower, upper).
+    """
+    num, den = np.asarray(num, dtype=float), np.asarray(den, dtype=float)
+    n = len(num)
+    if len(den) != n:
+        raise ValueError(f"num and den differ in length: {n} vs {len(den)}")
+    if not 1 <= block <= n:
+        raise ValueError(f"block must be between 1 and {n}, got {block}")
+    rng = np.random.default_rng(seed)
+    n_blocks = -(-n // block)
+    offsets = np.arange(block)
+    ratios = np.empty(n_boot)
+    for first in range(0, n_boot, 1000):
+        size = min(1000, n_boot - first)
+        starts = rng.integers(0, n - block + 1, size=(size, n_blocks))
+        idx = (starts[:, :, None] + offsets).reshape(size, -1)[:, :n]
+        ratios[first : first + size] = num[idx].mean(axis=1) / den[idx].mean(axis=1)
+    alpha = (1 - level) / 2
+    lower, upper = np.quantile(ratios, [alpha, 1 - alpha])
+    return float(num.mean() / den.mean()), float(lower), float(upper)
+
+
+def equivalence_verdict(lower: float, upper: float, margin: float) -> str:
+    """Classify an interval for ``(MAE_twin - MAE_base) / MAE_ref`` against ``±margin``."""
+    if -margin <= lower and upper <= margin:
+        return "equivalent"
+    if lower > margin:
+        return "twin worse"
+    if upper < -margin:
+        return "twin better"
+    return "indeterminate"
+
+
+def equivalence(
+    e_ref: pd.DataFrame,
+    e_base: pd.DataFrame,
+    e_twin: pd.DataFrame,
+    margin: float = 0.003,
+    block: int = 21,
+    n_boot: int = 10_000,
+    level: float = 0.95,
+    seed: int = 0,
+) -> dict:
+    """Equivalence test of a twin against a base model, in units of the reference's MAE.
+
+    ``delta = mean_t(MAE_twin,t - MAE_base,t) / mean_t(MAE_ref,t)`` with daily surface MAEs
+    (positive when the twin is worse), its bootstrap interval and the verdict against ``±margin``.
+    """
+    d = (_daily(e_twin, "absolute") - _daily(e_base, "absolute")).to_numpy()
+    ref = _daily(e_ref, "absolute").to_numpy()
+    delta, lower, upper = block_bootstrap_ratio(d, ref, block, n_boot, level, seed)
+    return {
+        "n_days": len(d),
+        "delta": delta,
+        "ci_lo": lower,
+        "ci_hi": upper,
+        "verdict": equivalence_verdict(lower, upper, margin),
+    }
