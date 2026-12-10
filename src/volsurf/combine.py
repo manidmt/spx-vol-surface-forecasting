@@ -133,6 +133,12 @@ def combine_forecasts(members: dict[str, pd.DataFrame], weights: pd.DataFrame) -
             f"not {names}"
         )
     first = members[names[0]]
+    grid = weights.columns[weights.columns.get_level_values("member") == names[0]].droplevel("member")
+    if not first.columns.equals(grid):
+        raise ValueError("the members' columns differ from the grid of the weights (same order required)")
+    for name in names[1:]:
+        if not members[name].index.equals(first.index) or not members[name].columns.equals(first.columns):
+            raise ValueError(f"member {name!r} has a different index or columns from {names[0]!r}")
     position = weights.index.searchsorted(first.index, side="right") - 1
     if (position < 0).any():
         raise ValueError("some forecast days come before the first refit date")

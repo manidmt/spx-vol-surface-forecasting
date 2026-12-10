@@ -177,6 +177,11 @@ def main(argv: list[str] | None = None) -> Path | list[Path]:
         extra = {"members": members}
     elif config["kind"] == "combination":
         # Causal weights from the members' past errors (volsurf.combine); needs the actual surface.
+        if len(set(params["members"])) != len(params["members"]) or params["reference"] in params["members"]:
+            raise ValueError(
+                f"combination members must be distinct and exclude the reference {params['reference']!r}, "
+                f"got {params['members']}"
+            )
         frames, info = load_members(args.runs_dir, [*params["members"], params["reference"]])
         reference = frames.pop(params["reference"])
         holdout, surface_name = info[0]["include_holdout"], info[0]["surface"]

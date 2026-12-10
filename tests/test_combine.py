@@ -271,3 +271,44 @@ def test_shipped_combination_configs():
             assert params["reference"] == f"persistence_{suffix}"
             assert params["scheme"] == scheme
             assert (params["window"], params["min_history"]) == (252, 252)
+
+
+def test_combine_rejects_misaligned_grid(setup):
+    actual, members, reference = setup
+    weights = combination_weights(actual, members, reference, "equal")
+    with pytest.raises(ValueError, match="columns"):
+        combine_forecasts({k: v[[C100, C90]] for k, v in members.items()}, weights)
+    with pytest.raises(ValueError, match="'b'"):
+        combine_forecasts({**members, "b": members["b"].iloc[:-1]}, weights)
+
+
+def test_skill_cell_burn_in_is_per_cell(setup):
+    actual, members, reference = setup
+    actual.loc[:"2020-01-31", C90] = np.nan  # cell 90 has no valid January day
+    weights = combination_weights(actual, members, reference, "skill_cell", window=10, min_history=10)
+    assert np.allclose(weights.loc[FEB].xs(C90, level=("tenor", "moneyness"), axis=0), 1 / 3)
+    assert w(weights, FEB, "a", C100) == pytest.approx(2 / 3)
+    assert w(weights, MAR, "a", C90) == pytest.approx(2 / 3)
+
+
+@pytest.mark.parametrize("members", [["a", "p"], ["a", "a", "b"]])
+def test_combination_rejects_reference_or_duplicate_members(saved_runs, monkeypatch, members):
+    runs_dir, actual, _, _ = saved_runs
+    monkeypatch.setattr(run, "load_surface", lambda path, include_holdout=False: actual)
+    config = runs_dir / "comb.toml"
+    names = ", ".join(f'"{m}"' for m in members)
+    config.write_text(
+        f'name = "comb"\nkind = "combination"\n[params]\nmembers = [{names}]\n'
+        'reference = "p"\nscheme = "skill"\n'
+    )
+    with pytest.raises(ValueError, match="members"):
+        run.main([str(config), "--runs-dir", str(runs_dir)])
+    assert not (runs_dir / "comb").exists()
+
+
+def test_combination_holdout_flag_contradicting_members_raises(saved_runs, monkeypatch):
+    runs_dir, actual, _, _ = saved_runs
+    monkeypatch.setattr(run, "load_surface", lambda path, include_holdout=False: actual)
+    with pytest.raises(ValueError, match="holdout"):
+        run.main([str(_comb_config(runs_dir)), "--runs-dir", str(runs_dir), "--holdout"])
+    assert not (runs_dir / "comb").exists()
