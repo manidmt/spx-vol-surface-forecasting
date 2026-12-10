@@ -1,0 +1,10 @@
+name = "comb_winner_rut"
+kind = "combination"
+surface = "rut_v2"
+
+[params]
+members = ["convlstm_rut", "cnn_conv_head_rut", "ar1_rolling252_huber_rut"]
+reference = "persistence_rut"
+scheme = "winner"
+window = 252
+min_history = 252
