@@ -53,7 +53,7 @@ def window_errors(surface: str, suffix: str, start: str, end: str) -> dict[str, 
     if suffix == "_long" and start == WINDOWS[PRIMARY][2]:  # guard: equal weights = plain mean
         days = preds[names[0]].loc[start:end].index
         mean = sum(preds[m].loc[days] for m in member_names(suffix)) / len(member_names(suffix))
-        assert np.allclose(preds[comb("equal", suffix)].loc[days], mean, atol=1e-12, equal_nan=True)
+        np.testing.assert_allclose(preds[comb("equal", suffix)].loc[days], mean, rtol=0, atol=1e-12)
     preds = select_days(preds, pd.Timestamp(start), pd.Timestamp(end), None)
     return errors(load_surface(surface_file(surface)), preds)
 

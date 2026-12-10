@@ -410,8 +410,9 @@ a material difference also needs DM (absolute loss) Holm p < 0.05 over the four 
   rule fixed in advance, the line closes: the combination does not join the hold-out. (The ConvLSTM
   scores −0.92 % here rather than the −1.05 % of 2008-2026 because 2008 is left out.)
 - **Estimated weights do not beat equal weights.** This is the forecast-combination puzzle (Stock and
-  Watson, 2004): `winner` is materially worse, `skill` is worse but not by the margin, and `skill_cell`
-  is equivalent. The skill weights move a lot from year to year. For example, the AR(1) gets 1 % in 2012
+  Watson, 2004). `winner` is materially worse. `skill` is worse (Holm p = 0.012), but its interval
+  straddles the margin, so the verdict is indeterminate. `skill_cell` is equivalent within the margin,
+  although still slightly worse (the interval excludes zero). The skill weights move a lot from year to year. For example, the AR(1) gets 1 % in 2012
   and 75 % in 2017. The `winner` picks the linear twin in 41 % of the months, the CNN in 27 %, the
   ConvLSTM in 20 % and the AR(1) in 13 %.
 - Cell by cell, the AR(1) gets more weight at long-dated at-the-money points and short upper wings: 0.31
