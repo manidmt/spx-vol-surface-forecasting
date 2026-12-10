@@ -21,8 +21,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from volsurf.combine import combination_weights, combine_forecasts
 from volsurf.data import DEFAULT_SURFACE, load_surface, surface_file
-from volsurf.ensemble import average_runs
+from volsurf.ensemble import average_runs, load_members
 from volsurf.io import save_run, validate_run_name
 from volsurf.models import EXOG_KINDS, NEURAL_KINDS, build_model
 from volsurf.protocol import walk_forward
@@ -174,6 +175,27 @@ def main(argv: list[str] | None = None) -> Path | list[Path]:
         if args.holdout and not holdout:
             raise ValueError("--holdout contradicts the ensemble members, which exclude the hold-out")
         extra = {"members": members}
+    elif config["kind"] == "combination":
+        # Causal weights from the members' past errors (volsurf.combine); needs the actual surface.
+        frames, info = load_members(args.runs_dir, [*params["members"], params["reference"]])
+        reference = frames.pop(params["reference"])
+        holdout, surface_name = info[0]["include_holdout"], info[0]["surface"]
+        if "surface" in config and config["surface"] != surface_name:
+            parser.error(f"surface {config['surface']!r} contradicts the members' {surface_name!r}")
+        if args.holdout and not holdout:
+            raise ValueError("--holdout contradicts the combination members, which exclude the hold-out")
+        actual = load_surface(surface_file(surface_name), include_holdout=holdout)
+        window, min_history = params.get("window", 252), params.get("min_history", 252)
+        weights = combination_weights(actual, frames, reference, params["scheme"], window, min_history)
+        preds = combine_forecasts(frames, weights)
+        fit_log = []
+        extra = {
+            "members": info[:-1],
+            "reference": info[-1],
+            "scheme": params["scheme"],
+            "window": window,
+            "min_history": min_history,
+        }
     else:
         blocks, params = _split_exog(config["kind"], params)
         holdout = args.holdout

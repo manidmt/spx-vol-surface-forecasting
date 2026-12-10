@@ -1,9 +1,16 @@
+import json
+import tomllib
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
-from pandas.testing import assert_series_equal
+from pandas.testing import assert_frame_equal, assert_series_equal
 
-from volsurf.combine import combination_weights, combine_forecasts
+from volsurf import run
+from volsurf.combine import SCHEMES, combination_weights, combine_forecasts
+from volsurf.ensemble import load_members
+from volsurf.io import load_run, save_run
 
 COLS = pd.MultiIndex.from_tuples([("30DAY", 90.0), ("30DAY", 100.0)], names=["tenor", "moneyness"])
 DAYS = pd.bdate_range("2020-01-01", "2020-03-31")  # refits: 2020-01-01, 2020-02-03, 2020-03-02
@@ -171,3 +178,96 @@ def test_combine_rejects_other_members(setup):
     weights = combination_weights(actual, members, reference, "equal")
     with pytest.raises(ValueError, match="members"):
         combine_forecasts({"a": members["a"], "b": members["b"]}, weights)
+
+
+# --- combination runs (volsurf.run, kind = "combination") ---------------------------------------
+
+CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+
+
+def _save(
+    runs_dir: Path,
+    name: str,
+    preds: pd.DataFrame,
+    commit: str = "abc",
+    holdout: bool = False,
+    test_start: str = "2021-01-04",
+    surface: str | None = None,
+) -> None:
+    meta = {"commit": commit, "timestamp": f"ts-{name}", "include_holdout": holdout}
+    if surface is not None:  # runs saved before surfaces were named have no surface key
+        meta["surface"] = surface
+    source = f'name = "{name}"\ntest_start = "{test_start}"\n'
+    save_run(runs_dir / name, preds, {"source": source}, meta)
+
+
+@pytest.fixture
+def saved_runs(tmp_path, synthetic_surface):
+    actual = synthetic_surface
+    p = actual.shift(1).loc["2020-01-01":]  # persistence
+    a, b = p + 0.1, p - 0.3
+    for name, frame in {"a": a, "b": b, "p": p}.items():
+        _save(tmp_path, name, frame)
+    return tmp_path, actual, {"a": a, "b": b}, p
+
+
+def _comb_config(runs_dir: Path, reference: str = "p") -> Path:
+    config = runs_dir / "comb.toml"
+    config.write_text(
+        'name = "comb"\nkind = "combination"\n\n[params]\nmembers = ["a", "b"]\n'
+        f'reference = "{reference}"\nscheme = "skill"\nwindow = 20\nmin_history = 20\n'
+    )
+    return config
+
+
+def test_load_members_returns_frames_in_order(saved_runs):
+    runs_dir, _, members, _ = saved_runs
+    frames, info = load_members(runs_dir, ["a", "b"])
+    assert list(frames) == ["a", "b"]
+    assert_frame_equal(frames["a"], members["a"], check_freq=False)
+    assert [m["name"] for m in info] == ["a", "b"]
+
+
+def test_combination_config_runs_through_main(saved_runs, monkeypatch):
+    runs_dir, actual, members, p = saved_runs
+    monkeypatch.setattr(run, "load_surface", lambda path, include_holdout=False: actual)
+    config = _comb_config(runs_dir)
+    run_dir = run.main([str(config), "--runs-dir", str(runs_dir)])
+    preds, meta = load_run(run_dir)
+    frames, _ = load_members(runs_dir, ["a", "b"])
+    expected = combine_forecasts(frames, combination_weights(actual, frames, p, "skill", 20, 20))
+    assert_frame_equal(preds, expected, check_freq=False)
+    assert meta["scheme"] == "skill" and (meta["window"], meta["min_history"]) == (20, 20)
+    assert meta["reference"]["name"] == "p"
+    assert [m["name"] for m in meta["members"]] == ["a", "b"]
+    assert meta["include_holdout"] is False
+    json.dumps(meta)
+
+
+def test_combination_rejects_mismatched_reference(saved_runs, monkeypatch):
+    runs_dir, actual, _, p = saved_runs
+    monkeypatch.setattr(run, "load_surface", lambda path, include_holdout=False: actual)
+    _save(runs_dir, "ph", p, holdout=True)
+    with pytest.raises(ValueError, match="include_holdout"):
+        run.main([str(_comb_config(runs_dir, reference="ph")), "--runs-dir", str(runs_dir)])
+    assert not (runs_dir / "comb").exists()
+
+
+def test_shipped_combination_configs():
+    spx = ["convlstm_long", "cnn_conv_head_long", "cnn_linear_long", "ar1_rolling252_huber_long"]
+    for suffix, surface in [("long", "spx_v2"), ("ndx", "ndx_v2"), ("rut", "rut_v2")]:
+        members = (
+            spx
+            if suffix == "long"
+            else [f"{m}_{suffix}" for m in ["convlstm", "cnn_conv_head", "ar1_rolling252_huber"]]
+        )
+        for scheme in SCHEMES:
+            path = CONFIGS / "long" / f"comb_{scheme}_{suffix}.toml"
+            config = tomllib.loads(path.read_text())
+            assert config["name"] == f"comb_{scheme}_{suffix}"
+            assert config["kind"] == "combination" and config["surface"] == surface
+            params = config["params"]
+            assert params["members"] == members
+            assert params["reference"] == f"persistence_{suffix}"
+            assert params["scheme"] == scheme
+            assert (params["window"], params["min_history"]) == (252, 252)
