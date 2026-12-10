@@ -378,6 +378,48 @@ windows are descriptive.
   history, not the period. These last two comparisons were not pre-registered.
 - The ablation is of the CNN; it says nothing about the recurrence of the ConvLSTM.
 
+**Forecast combination** (pre-registered; `volsurf.combine`, `scripts/combinations.py`). The saved
+long-sample forecasts of the ConvLSTM, CNN, linear twin and AR(1) are combined without retraining
+(`kind = "combination"`, `configs/long/comb_*.toml`). Four schemes:
+- equal weights;
+- `skill`: weights proportional to each model's positive skill over persistence;
+- `winner`: the lowest-MAE model takes all;
+- `skill_cell`: `skill` computed cell by cell, i.e. a model per region of the surface.
+
+The weights are recomputed on the first test day of each month from the last 252 valid days before it,
+so they use only past out-of-sample errors. The window starts in 2009 so that every scheme has a full
+year of history. Primary tests use the same measure, interval and ±0.3 % margin as the linear twin, and
+a material difference also needs DM (absolute loss) Holm p < 0.05 over the four tests.
+
+| Test, 2009-2026 (4,322 days) | Δ challenger − base [95 % CI] | DM Holm p | Verdict |
+|---|---|---|---|
+| H1 equal weights vs ConvLSTM | −0.49 % [−0.74; −0.26] | < 0.001 | indeterminate |
+| H2a `skill` vs equal weights | +0.22 % [+0.07; +0.39] | 0.012 | indeterminate |
+| H2b `winner` vs equal weights | +0.66 % [+0.36; +0.98] | < 0.001 | worse |
+| H2c `skill_cell` vs equal weights | +0.15 % [+0.03; +0.27] | 0.018 | equivalent |
+
+| Against persistence | ConvLSTM | CNN | Linear twin | AR(1) | Equal | `skill` | `winner` | `skill_cell` |
+|---|---|---|---|---|---|---|---|---|
+| SPX 2009-2026 (4,322) | −0.92 % | −0.94 % | −1.26 % | −0.51 % | **−1.41 %** | −1.19 % | −0.75 % | −1.26 % |
+| SPX 2009-2020 (2,878) | −0.64 % | −0.72 % | −1.21 % | −0.49 % | **−1.24 %** | −1.04 % | −0.52 % | −1.07 % |
+| NDX 2014-2026 (2,668) | −1.13 % | −1.42 % | — | −0.82 % | **−1.76 %** | −1.59 % | −1.20 % | −1.65 % |
+| RUT 2014-2026 (3,058) | −0.92 % | −1.06 % | — | −0.48 % | **−1.50 %** | −1.12 % | −0.55 % | −1.30 % |
+
+- **Equal weights beat the ConvLSTM by about half a percent of persistence MAE** (DM p < 0.001), but the
+  interval does not clear the 0.3 % margin, so the pre-registered verdict is indeterminate. Under the
+  rule fixed in advance, the line closes: the combination does not join the hold-out. (The ConvLSTM
+  scores −0.92 % here rather than the −1.05 % of 2008-2026 because 2008 is left out.)
+- **Estimated weights do not beat equal weights.** This is the forecast-combination puzzle (Stock and
+  Watson, 2004): `winner` is materially worse, `skill` is worse but not by the margin, and `skill_cell`
+  is equivalent. The skill weights move a lot from year to year. For example, the AR(1) gets 1 % in 2012
+  and 75 % in 2017. The `winner` picks the linear twin in 41 % of the months, the CNN in 27 %, the
+  ConvLSTM in 20 % and the AR(1) in 13 %.
+- Cell by cell, the AR(1) gets more weight at long-dated at-the-money points and short upper wings: 0.31
+  at 24 months 100 %, 0.39 at 60 days 110 %. This matches the earlier observation that it wins where
+  noise reverts, but choosing a model per region adds nothing over averaging all of them.
+- The ranking replicates on NDX and RUT, where equal weights are also the best forecast. Not
+  pre-registered: on SPX the equal-weight combination is 0.15 % better than the linear twin alone.
+
 **Pooled training on the three indices** (pre-registered). One network trained on the pairs of SPX,
 NDX and RUT together, about 2.3 times the training pairs of the SPX alone. Each index keeps its own
 scaling and early-stopping split, and nothing tells the network which index a pair comes from. Same
@@ -554,6 +596,7 @@ models/torch_base.py shared network trainer (Huber loss, AdamW, early stopping, 
 models/cnn.py      3D convolutional network over (days × tenor × moneyness)
 metrics.py         MAE/RMSE by tenor and point, R² OOS, Diebold-Mariano
 diagnostics.py     Clark-West, Giacomini-White, power, tables by year and by ex-ante state
+combine.py         causal combination weights from each model's past out-of-sample errors
 run.py, evaluate.py, diagnose.py  command-line entry points
 ```
 
