@@ -421,6 +421,33 @@ a material difference also needs DM (absolute loss) Holm p < 0.05 over the four 
 - The ranking replicates on NDX and RUT, where equal weights are also the best forecast. Not
   pre-registered: on SPX the equal-weight combination is 0.15 % better than the linear twin alone.
 
+**European surfaces: SX5E and DAX** (pre-registered; `scripts/euro_surfaces.py`). The same models,
+hyperparameters and protocol on two new markets from the third Bloomberg download (`sx5e_v2`, `dax_v2`):
+SX5E 2006-2026 (complete grid from 2010-10-19), DAX 2012-2026, test from 2015-01-01, combinations
+from 2016. Same cleaning rules and detector threshold as the US surfaces (8 and 10 bad prints).
+
+| Against persistence (MAE, DM Holm p) | AR(1) | CNN | Linear twin | ConvLSTM | Equal weights (4) |
+|---|---|---|---|---|---|
+| SX5E 2015-2026 (2,980; 0.55) | −0.63 %, 0.022 | −1.63 %, 0.001 | −1.19 %, 0.002 | −0.69 %, 0.048 | **−2.05 %, < 0.001** |
+| DAX 2015-2026 (2,967; 0.56) | −0.60 %, 0.14 | −1.28 %, 0.14 | −1.18 %, 0.030 | −0.85 %, 0.14 | **−2.03 %, < 0.001** |
+
+Clark-West p < 0.001 for every model. The combination is evaluated from 2016 (2,725 and 2,717 days).
+
+- **The gain over persistence replicates out of market**, with hyperparameters chosen on the SPX. The
+  equal-weight combination is again the best forecast and beats the ConvLSTM by 1.2 % (SX5E) and 1.1 %
+  (DAX) of persistence MAE, with intervals entirely beyond the 0.3 % margin.
+- **The European long tenors are dirtier.** Many one-day errors stay below the detector threshold:
+  near-constant smiles at a level 3-15 points away from the neighbouring days, mostly at 12-24 months.
+  Most of the gain sits there (CNN −3 to −6 % at 24 months, −1 % at 30 days). Without days that touch a
+  suspect point (a detector score above 6, or a smile spanning less than 0.5 vol points), no single
+  model is significant any more in either market; the combination still is (−1.45 % and −1.25 %).
+- **Not a wider margin than in the US.** On 2,355 dates common to the five markets (2016-2026), the
+  ConvLSTM gains 1.33 % (SPX), 1.30 % (NDX), 1.02 % (RUT), 0.68 % (SX5E) and 0.80 % (DAX); the
+  three-member combination (ConvLSTM, CNN, AR(1)) gains 1.57 %, 1.79 %, 1.58 %, 1.44 % and 1.62 %.
+  European minus mean US: ConvLSTM −0.53 % [−1.28; +0.18] (SX5E) and −0.42 % [−1.29; +0.59] (DAX);
+  combination −0.20 % [−0.94; +0.49] and −0.03 % [−0.94; +0.96]. All four are indeterminate against the
+  ±0.3 % margin, and stay so without suspect days.
+
 **Pooled training on the three indices** (pre-registered). One network trained on the pairs of SPX,
 NDX and RUT together, about 2.3 times the training pairs of the SPX alone. Each index keeps its own
 scaling and early-stopping split, and nothing tells the network which index a pair comes from. Same
