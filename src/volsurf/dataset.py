@@ -203,8 +203,10 @@ def raw_spx() -> pd.DataFrame:
 
 
 def raw_index(index: str) -> pd.DataFrame:
-    """The raw NDX or RUT grid of the second visit."""
-    return read_grid(lambda t: VISIT2 / f"new_{index.upper()}_{t}.csv")
+    """The raw NDX or RUT grid of the second visit (primary CSVs plus their ``*_holdout.csv`` sidecars)."""
+    primary = read_grid(lambda t: VISIT2 / f"new_{index.upper()}_{t}.csv")
+    late = read_grid(lambda t: VISIT2 / f"new_{index.upper()}_{t}_holdout.csv")
+    return splice([drop_holdout(primary), late.loc[late.index >= HOLDOUT_START]])
 
 
 def build(index: str) -> tuple[pd.DataFrame, pd.DataFrame]:
