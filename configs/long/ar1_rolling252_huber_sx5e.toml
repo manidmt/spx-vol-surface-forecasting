@@ -1,0 +1,7 @@
+name = "ar1_rolling252_huber_sx5e"
+kind = "ar1"
+surface = "sx5e_v2"
+test_start = "2015-01-01"
+
+[params]
+window = 252
