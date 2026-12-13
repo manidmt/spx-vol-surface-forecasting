@@ -587,8 +587,9 @@ uv.lock
 Every model runs under one walk-forward protocol, implemented once in `src/volsurf/`:
 
 ```
-data.py            named surfaces (spx_v1, spx_v2, ndx_v2, rut_v2); hold-out read only when asked
+data.py            named surfaces (spx_v1, spx_v2, ndx_v2, rut_v2, sx5e_v2, dax_v2); hold-out read only when asked
 dataset.py         build the version-2 surfaces from the raw Bloomberg files (cleaning rules)
+bdh.py             reader for Bloomberg BDH workbooks saved with cached values (third download)
 protocol.py        monthly refit schedule and the walk-forward runner
 models/base.py     Forecaster interface: fit(history) and predict_change(history)
 models/baselines.py  persistence, per-point AR(1) with Huber loss and the roll-down baselines
@@ -656,14 +657,21 @@ data/raw/bloomberg/
     ├── ovdv_2005_2018_<tenor>.csv
     ├── ovdv_holdout_<tenor>.csv
     ├── new_NDX_<tenor>.csv
-    └── new_RUT_<tenor>.csv
+    ├── new_RUT_<tenor>.csv
+└── visita3_2026-12-13/                   # third download (SX5E and DAX surfaces, Excel BDH bands)
+    ├── 17_SX5E_2005_2011_VAL.xlsx
+    ├── D_Europa_05_06_07_15_16_VAL.xlsx
+    ├── I1_DAX_R1_por_anios_VAL.xlsx
+    └── extra_astra/{03_DAX_7x9,04_DAX_2021_largos_v2}_VAL.xlsx
 ```
 
-`python -m volsurf.dataset` builds the version-2 surfaces (`surface_v2_{spx,ndx,rut}.pkl`, with a
+`python -m volsurf.dataset` builds the version-2 surfaces (`surface_v2_{spx,ndx,rut,sx5e,dax}.pkl`, with a
 `_flat.pkl` mask of flat-extrapolated points) in `data/processed/`; configs select one with
 `surface = "spx_v2"` (default `spx_v1`, the 2019-2026 SPX surface). Rows from the hold-out start
 (2026-10-08) are written to separate `*_holdout.pkl` files, which are opened only with `--holdout`.
-NDX and RUT files carry an extra `ticker` column.
+NDX and RUT files carry an extra `ticker` column. The third-download workbooks hold several date
+bands side by side (interval in row 1, ticker and fields in row 2, values from row 3) and keep the BDH
+formulas, so `volsurf.bdh` reads the values Excel cached; overlapping bands must agree exactly.
 
 Each `SPX_IMPVOL_<tenor>.csv` is a daily table (2019-01-02 onwards) with a `date` column and
 one column per moneyness level named `<tenor>_IMPVOL_<m>%MNY_DF`, exactly as Bloomberg returns
