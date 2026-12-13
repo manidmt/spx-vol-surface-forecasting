@@ -17,6 +17,7 @@ from volsurf.dataset import (
     apply_bad_prints,
     check_overlap,
     clean,
+    degenerate_smiles,
     detect_bad_prints,
     flat_mask_holdout_path,
     flat_mask_path,
@@ -29,6 +30,7 @@ from volsurf.dataset import (
     splice,
     surface_holdout_path,
     surface_path,
+    suspect_days,
 )
 
 SPLICE_LAST, SPLICE_FIRST = pd.Timestamp("2018-12-31"), pd.Timestamp("2019-01-02")
@@ -381,6 +383,20 @@ def test_read_xlsx_grid_rejects_conflicting_overlap(tmp_path):
     )
     with pytest.raises(ValueError, match="disagree"):
         read_xlsx_grid([*sources, ("clash.xlsx", "c")], "DAX Index", set(), root=tmp_path)
+
+
+def test_degenerate_smiles_and_suspect_days():
+    s = _smooth_surface()
+    assert not suspect_days(s).any()
+    flat = s.copy()
+    flat.loc[s.index[10], "24MTH"] = 17.0  # a constant smile below the detector threshold
+    assert degenerate_smiles(flat).loc[s.index[10], "24MTH"]
+    assert detect_bad_prints(flat).empty
+    assert suspect_days(flat)[s.index[10]]
+    spiked = s.copy()
+    spiked.loc[s.index[30], ("60DAY", 120.0)] += 8.0  # below the detector threshold, above the suspect one
+    assert detect_bad_prints(spiked).empty
+    assert suspect_days(spiked)[s.index[30]]
 
 
 EU_FIRST = {"sx5e": pd.Timestamp("2006-01-02"), "dax": pd.Timestamp("2012-01-02")}

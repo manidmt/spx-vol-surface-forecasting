@@ -89,6 +89,8 @@ EU_ERROR_BANDS: dict[str, set[tuple[str, str, str]]] = {
 
 FLAT_WING = ("30DAY", 80.0, 90.0)  # (tenor, wing, inner neighbour) set to NaN when equal
 DETECTOR_THRESHOLD = 15.0  # vol points; the largest real case in the SPX is about 10
+SUSPECT_THRESHOLD = 6.0  # vol points; real moves in the SPX score at most about 6 (notebook 04)
+DEGENERATE_WIDTH = 0.5  # vol points; a smile whose nine points span less than this is degenerate
 
 BAD_PRINTS: dict[str, list[tuple[str, str]]] = {
     "spx": [("2022-09-20", "30DAY")],  # U-shaped smile, ATM 47 with every other tenor near 25
@@ -241,6 +243,29 @@ def detect_bad_prints(surface: pd.DataFrame, threshold: float = DETECTOR_THRESHO
     """Points whose ``point_mismatch`` exceeds ``threshold`` (Series indexed by date, tenor, moneyness)."""
     scores = point_mismatch(surface).stack(["tenor", "moneyness"])
     return scores[scores > threshold]
+
+
+def degenerate_smiles(surface: pd.DataFrame, width: float = DEGENERATE_WIDTH) -> pd.DataFrame:
+    """Dates x tenors: True where the nine points of the smile are finite and span less than ``width``."""
+    parts = {}
+    for tenor in TENORS:
+        smile = surface[tenor]
+        span = smile.max(axis=1) - smile.min(axis=1)
+        parts[tenor] = (span < width) & smile.notna().all(axis=1)
+    return pd.DataFrame(parts)
+
+
+def suspect_days(
+    surface: pd.DataFrame, threshold: float = SUSPECT_THRESHOLD, width: float = DEGENERATE_WIDTH
+) -> pd.Series:
+    """Days with a point whose ``point_mismatch`` exceeds ``threshold`` or with a degenerate smile.
+
+    Used only to filter evaluated days (robustness check R3 of the European surfaces): bad prints
+    smaller than ``DETECTOR_THRESHOLD`` stay in the surfaces. ``point_mismatch`` uses the next day,
+    so this is an ex-post data-quality filter, applied alike to every model.
+    """
+    scores = point_mismatch(surface)
+    return (scores > threshold).any(axis=1) | degenerate_smiles(surface, width).any(axis=1)
 
 
 def clean(surface: pd.DataFrame, index: str) -> pd.DataFrame:
