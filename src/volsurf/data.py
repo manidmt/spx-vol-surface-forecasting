@@ -10,13 +10,16 @@ SURFACE_PATH = PROCESSED / "surface_clean.pkl"
 HOLDOUT_START = pd.Timestamp("2026-10-08")
 
 # name -> primary file (< HOLDOUT_START); ``spx_v1`` is the 2019-2026 SPX surface of the first
-# dataset, the ``_v2`` surfaces are built by ``python -m volsurf.dataset`` (2005-2026, with a mask
-# of flat-extrapolated points). Hold-out rows (>= HOLDOUT_START) live in ``*_holdout.pkl`` sidecars.
+# dataset, the ``_v2`` surfaces are built by ``python -m volsurf.dataset`` (US indices 2005-2026,
+# SX5E 2006-2026, DAX 2012-2026; each with a mask of flat-extrapolated points). Hold-out rows
+# (>= HOLDOUT_START) live in ``*_holdout.pkl`` sidecars.
 SURFACES = {
     "spx_v1": SURFACE_PATH,
     "spx_v2": PROCESSED / "surface_v2_spx.pkl",
     "ndx_v2": PROCESSED / "surface_v2_ndx.pkl",
     "rut_v2": PROCESSED / "surface_v2_rut.pkl",
+    "sx5e_v2": PROCESSED / "surface_v2_sx5e.pkl",
+    "dax_v2": PROCESSED / "surface_v2_dax.pkl",
 }
 DEFAULT_SURFACE = "spx_v1"
 
