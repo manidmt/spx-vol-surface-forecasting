@@ -1,0 +1,10 @@
+name = "comb_equal_sx5e"
+kind = "combination"
+surface = "sx5e_v2"
+
+[params]
+members = ["convlstm_sx5e", "cnn_conv_head_sx5e", "cnn_linear_sx5e", "ar1_rolling252_huber_sx5e"]
+reference = "persistence_sx5e"
+scheme = "equal"
+window = 252
+min_history = 252

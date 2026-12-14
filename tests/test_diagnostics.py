@@ -4,6 +4,7 @@ import pytest
 from scipy import stats
 
 from volsurf.diagnostics import (
+    block_bootstrap_means,
     block_bootstrap_ratio,
     by_state,
     by_year,
@@ -195,3 +196,15 @@ def test_equivalence_identical_twin_and_worse_twin():
     expected = (e * 1.1).abs().mean(axis=1).mean() - e.abs().mean(axis=1).mean()
     assert worse["delta"] == pytest.approx(expected / e_ref.abs().mean(axis=1).mean())
     assert worse["verdict"] == "twin worse"
+
+
+def test_block_bootstrap_means_matches_ratio_and_checks_input():
+    rng = np.random.default_rng(3)
+    num, den = rng.normal(0.1, 1, 300), rng.uniform(1, 2, 300)
+    ratio = block_bootstrap_ratio(num, den, block=21, n_boot=2000, seed=5)
+    means = block_bootstrap_means(np.column_stack([num, den]), lambda m: m[0] / m[1], 21, 2000, seed=5)
+    np.testing.assert_allclose(means, ratio)
+    gap = block_bootstrap_means(np.column_stack([num, num + 1]), lambda m: m[1] - m[0], 21, 500)
+    np.testing.assert_allclose(gap, (1.0, 1.0, 1.0))  # a constant difference has no sampling error
+    with pytest.raises(ValueError):
+        block_bootstrap_means(num, lambda m: m[0])

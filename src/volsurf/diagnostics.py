@@ -14,6 +14,7 @@ over the grid points, as in ``volsurf.metrics.diebold_mariano``.
   MAE? Paired moving-block bootstrap of whole dates (``block_bootstrap_ratio``).
 """
 
+from collections.abc import Callable
 from typing import Literal
 
 import numpy as np
@@ -222,6 +223,41 @@ def block_bootstrap_ratio(
     alpha = (1 - level) / 2
     lower, upper = np.quantile(ratios, [alpha, 1 - alpha])
     return float(num.mean() / den.mean()), float(lower), float(upper)
+
+
+def block_bootstrap_means(
+    x: np.ndarray,
+    stat: Callable[[np.ndarray], float],
+    block: int = 21,
+    n_boot: int = 10_000,
+    level: float = 0.95,
+    seed: int = 0,
+) -> tuple[float, float, float]:
+    """``stat`` of the column means of ``x`` (days x series) and its moving-block bootstrap interval.
+
+    Same resampling as ``block_bootstrap_ratio`` (whole days, so the columns keep their joint
+    dependence): with ``stat = lambda m: m[0] / m[1]`` both give the same numbers. Returns
+    (point, lower, upper).
+    """
+    x = np.asarray(x, dtype=float)
+    if x.ndim != 2:
+        raise ValueError(f"x must be days x series, got shape {x.shape}")
+    n = len(x)
+    if not 1 <= block <= n:
+        raise ValueError(f"block must be between 1 and {n}, got {block}")
+    rng = np.random.default_rng(seed)
+    n_blocks = -(-n // block)
+    offsets = np.arange(block)
+    values = np.empty(n_boot)
+    for first in range(0, n_boot, 1000):
+        size = min(1000, n_boot - first)
+        starts = rng.integers(0, n - block + 1, size=(size, n_blocks))
+        idx = (starts[:, :, None] + offsets).reshape(size, -1)[:, :n]
+        means = x[idx].mean(axis=1)  # (size, series)
+        values[first : first + size] = [stat(m) for m in means]
+    alpha = (1 - level) / 2
+    lower, upper = np.quantile(values, [alpha, 1 - alpha])
+    return float(stat(x.mean(axis=0))), float(lower), float(upper)
 
 
 def equivalence_verdict(lower: float, upper: float, margin: float) -> str:

@@ -1,0 +1,10 @@
+name = "cnn_linear_dax"
+kind = "cnn"
+surface = "dax_v2"
+test_start = "2015-01-01"
+
+[params]
+head = "conv"
+activation = "identity"
+lookback = 5
+seeds = 5

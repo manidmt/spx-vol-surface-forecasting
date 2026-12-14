@@ -1,4 +1,4 @@
-"""Build the version-2 surfaces (SPX, NDX, RUT, 2005-2026): ``python -m volsurf.dataset``.
+"""Build the version-2 surfaces (SPX, NDX, RUT, SX5E, DAX): ``python -m volsurf.dataset``.
 
 Sources (Bloomberg ``OVDV``, fields ``<tenor>_IMPVOL_<m>%MNY_DF``, 7 tenors x 9 moneyness):
 
@@ -7,6 +7,12 @@ Sources (Bloomberg ``OVDV``, fields ``<tenor>_IMPVOL_<m>%MNY_DF``, 7 tenors x 9 
   The second visit's hold-out files start on 2026-09-01; on the overlap with the first visit they
   must match exactly, which is checked before splicing.
 - NDX and RUT: one download each from the second visit, 2005-01-03 → hold-out.
+- SX5E and DAX: third visit, Excel workbooks of BDH bands saved with cached values (read with
+  ``volsurf.bdh``), up to 2026-10-07 (nothing was downloaded from the hold-out). SX5E 2006-2026
+  (2005 has no values; the 80 % and 120 % wings are missing at source until 2010-10-18 and stay
+  NaN); DAX 2012-2026, whose 2021 band of the 12-24 month tenors failed in the main workbook and
+  comes from a second one. Bands and sources that overlap must agree exactly
+  (``volsurf.bdh.merge_pieces``); dates with no value at all are dropped.
 
 Cleaning, fixed before any model is run on these data:
 
@@ -33,6 +39,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from volsurf.bdh import merge_pieces, read_bands, to_grid_piece
 from volsurf.data import (
     HOLDOUT_START,
     PROCESSED,
@@ -47,13 +54,43 @@ from volsurf.data import (
 ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "data" / "raw" / "bloomberg"
 VISIT2 = RAW / "visita2_2026-11-28" / "parsed"
+VISIT3 = RAW / "visita3_2026-12-13"
 
 TENORS = ["30DAY", "60DAY", "3MTH", "6MTH", "12MTH", "18MTH", "24MTH"]
 MONEYNESS = [80.0, 90.0, 95.0, 97.5, 100.0, 102.5, 105.0, 110.0, 120.0]
-INDICES = ("spx", "ndx", "rut")
+US_INDICES = ("spx", "ndx", "rut")
+EU_INDICES = ("sx5e", "dax")
+INDICES = US_INDICES + EU_INDICES
+
+# Third-visit sources of the European grids: (workbook under VISIT3, sheet); every band is read.
+_SX5E_EARLY, _SX5E = "17_SX5E_2005_2011_VAL.xlsx", "D_Europa_05_06_07_15_16_VAL.xlsx"
+_DAX_R1, _DAX_7X9 = "I1_DAX_R1_por_anios_VAL.xlsx", "extra_astra/03_DAX_7x9_VAL.xlsx"
+_DAX_2021 = "extra_astra/04_DAX_2021_largos_v2_VAL.xlsx"
+EU_SOURCES: dict[str, list[tuple[str, str]]] = {
+    "sx5e": [
+        (_SX5E_EARLY, "30D_a_6M"),
+        (_SX5E_EARLY, "12M_a_24M"),
+        (_SX5E, "06_30D_a_6M"),
+        (_SX5E, "15_12M_a_24M"),
+    ],
+    "dax": [
+        *((_DAX_R1, f"R1_{t}") for t in ("30DAY", "3MTH", "6MTH")),
+        *((_DAX_7X9, f"DAX_{t}") for t in ("60DAY", "12MTH", "18MTH", "24MTH")),
+        *((_DAX_2021, f"DAX_{t}_2021") for t in ("12MTH", "18MTH", "24MTH")),
+    ],
+}
+EU_TICKERS = {"sx5e": "SX5E Index", "dax": "DAX Index"}
+# Bands Bloomberg returned as an error ("Number of fields exceeds max of 25"), replaced by _DAX_2021.
+# Any other error band makes the build fail.
+EU_ERROR_BANDS: dict[str, set[tuple[str, str, str]]] = {
+    "sx5e": set(),
+    "dax": {(_DAX_7X9, f"DAX_{t}", "20210101 — 20211231") for t in ("12MTH", "18MTH", "24MTH")},
+}
 
 FLAT_WING = ("30DAY", 80.0, 90.0)  # (tenor, wing, inner neighbour) set to NaN when equal
 DETECTOR_THRESHOLD = 15.0  # vol points; the largest real case in the SPX is about 10
+SUSPECT_THRESHOLD = 6.0  # vol points; real moves in the SPX score at most about 6 (notebook 04)
+DEGENERATE_WIDTH = 0.5  # vol points; a smile whose nine points span less than this is degenerate
 
 BAD_PRINTS: dict[str, list[tuple[str, str]]] = {
     "spx": [("2022-09-20", "30DAY")],  # U-shaped smile, ATM 47 with every other tenor near 25
@@ -69,6 +106,28 @@ BAD_PRINTS: dict[str, list[tuple[str, str]]] = {
         ("2015-02-06", "18MTH"),  # same day, 120 % and ATM distorted
         ("2015-02-06", "24MTH"),
         ("2015-04-20", "6MTH"),  # ATM at 35.4 between 18.3 and 17.9
+    ],
+    "sx5e": [
+        ("2014-06-04", "24MTH"),  # whole smile near 38.4 between 17.5
+        ("2014-10-10", "60DAY"),  # 105 % at 33.2 between 16.4 and 18.2
+        ("2020-03-25", "12MTH"),  # flat smile near 36.9 between 25
+        ("2022-05-25", "24MTH"),  # flat smile near 37.6 between 20.5
+        ("2023-04-17", "12MTH"),  # flat smile near 31.8 between 17.5
+        ("2023-10-16", "12MTH"),  # flat smile near 30.5 between 17.2
+        ("2023-11-13", "12MTH"),  # constant smile at 30.8 between 15.5
+        ("2026-03-16", "60DAY"),  # 120 % at 73.9 between 19.0 and 17.7
+    ],
+    "dax": [
+        ("2014-08-22", "30DAY"),  # 80 % at 112.7 between 31.2 and 33.8
+        ("2014-09-24", "30DAY"),  # 90 % at 39.8 between 22.6 and 23.4
+        ("2014-12-16", "30DAY"),  # 90 % at 65.8 between 31.0 and 28.8
+        ("2015-02-03", "30DAY"),  # 102.5 % at 83.0 between 19.4 and 17.8
+        ("2017-12-12", "24MTH"),  # flat smile near 30.6 between 16.4
+        ("2019-02-14", "30DAY"),  # 120 % at 71.7 between 21.1 and 15.3
+        ("2022-12-28", "24MTH"),  # constant smile at 40.2 between 23
+        ("2024-09-12", "12MTH"),  # flat smile near 30.0 between 15.7
+        ("2024-10-21", "3MTH"),  # inverted put wing, 80 % at 16.0 between 27.1 and 59.4
+        ("2024-10-22", "3MTH"),  # 80 % at 59.4 and 90 % at 28.7, the second bad day in a row
     ],
 }
 
@@ -186,6 +245,29 @@ def detect_bad_prints(surface: pd.DataFrame, threshold: float = DETECTOR_THRESHO
     return scores[scores > threshold]
 
 
+def degenerate_smiles(surface: pd.DataFrame, width: float = DEGENERATE_WIDTH) -> pd.DataFrame:
+    """Dates x tenors: True where the nine points of the smile are finite and span less than ``width``."""
+    parts = {}
+    for tenor in TENORS:
+        smile = surface[tenor]
+        span = smile.max(axis=1) - smile.min(axis=1)
+        parts[tenor] = (span < width) & smile.notna().all(axis=1)
+    return pd.DataFrame(parts)
+
+
+def suspect_days(
+    surface: pd.DataFrame, threshold: float = SUSPECT_THRESHOLD, width: float = DEGENERATE_WIDTH
+) -> pd.Series:
+    """Days with a point whose ``point_mismatch`` exceeds ``threshold`` or with a degenerate smile.
+
+    Used only to filter evaluated days (robustness check R3 of the European surfaces): bad prints
+    smaller than ``DETECTOR_THRESHOLD`` stay in the surfaces. ``point_mismatch`` uses the next day,
+    so this is an ex-post data-quality filter, applied alike to every model.
+    """
+    scores = point_mismatch(surface)
+    return (scores > threshold).any(axis=1) | degenerate_smiles(surface, width).any(axis=1)
+
+
 def clean(surface: pd.DataFrame, index: str) -> pd.DataFrame:
     """Apply the flat-wing rule and the bad-print list of ``index`` to a raw grid."""
     out = surface.copy()
@@ -209,9 +291,54 @@ def raw_index(index: str) -> pd.DataFrame:
     return splice([drop_holdout(primary), late.loc[late.index >= HOLDOUT_START]])
 
 
+def read_xlsx_grid(
+    sources: list[tuple[str, str]],
+    ticker: str,
+    expected_errors: set[tuple[str, str, str]],
+    root: Path = VISIT3,
+) -> pd.DataFrame:
+    """The full grid assembled from every band of ``sources`` (workbook under ``root``, sheet).
+
+    Every band must be for ``ticker``; the bands Bloomberg returned as an error must be exactly
+    ``expected_errors`` (workbook, sheet, band label). Overlapping values must agree. Dates with no
+    value are dropped; every grid column must be present. ``ValueError`` otherwise.
+    """
+    pieces, errors = [], set()
+    for book, sheet in sources:
+        for band in read_bands(root / book, sheet):
+            if band.ticker != ticker:
+                raise ValueError(f"{book}/{sheet}/{band.label}: ticker {band.ticker!r}, expected {ticker!r}")
+            if band.error is not None:
+                errors.add((book, sheet, band.label))
+            else:
+                pieces.append(to_grid_piece(band.frame))
+    if errors != expected_errors:
+        raise ValueError(f"unexpected error bands: {sorted(errors ^ expected_errors)}")
+    grid = merge_pieces(pieces)
+    missing = grid_columns().difference(grid.columns)
+    if len(missing):
+        raise ValueError(f"{ticker}: grid points missing from every source: {list(missing)}")
+    grid = grid.reindex(columns=grid_columns()).sort_index().astype(float)
+    return grid.loc[grid.notna().any(axis=1)]
+
+
+def raw_european(index: str) -> pd.DataFrame:
+    """The raw SX5E or DAX grid of the third visit."""
+    return read_xlsx_grid(EU_SOURCES[index], EU_TICKERS[index], EU_ERROR_BANDS[index])
+
+
+def raw_grid(index: str) -> pd.DataFrame:
+    """The raw (uncleaned) grid of ``index``."""
+    if index == "spx":
+        return raw_spx()
+    if index in EU_INDICES:
+        return raw_european(index)
+    return raw_index(index)
+
+
 def build(index: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(clean surface, mask of the flat-extrapolated points it still holds) for ``index``."""
-    raw = raw_spx() if index == "spx" else raw_index(index)
+    raw = raw_grid(index)
     surface = clean(raw, index)
     return surface, flat_wing_mask(raw) & surface.notna()
 
@@ -233,7 +360,7 @@ def flat_mask_holdout_path(index: str) -> Path:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Build and save the three surfaces; prints a summary of the period before the hold-out only."""
+    """Build and save the surfaces; prints a summary of the period before the hold-out only."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--indices", nargs="+", choices=INDICES, default=list(INDICES))
     args = parser.parse_args(argv)

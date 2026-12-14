@@ -1,0 +1,10 @@
+name = "comb_equal3_dax"
+kind = "combination"
+surface = "dax_v2"
+
+[params]
+members = ["convlstm_dax", "cnn_conv_head_dax", "ar1_rolling252_huber_dax"]
+reference = "persistence_dax"
+scheme = "equal"
+window = 252
+min_history = 252

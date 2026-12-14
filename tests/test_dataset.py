@@ -1,4 +1,5 @@
 import numpy as np
+import openpyxl
 import pandas as pd
 import pytest
 
@@ -6,24 +7,30 @@ from volsurf import data, dataset
 from volsurf.data import HOLDOUT_START, drop_holdout, load_flat_mask, load_surface
 from volsurf.dataset import (
     BAD_PRINTS,
+    EU_INDICES,
     INDICES,
     MONEYNESS,
     PROCESSED,
     TENORS,
+    US_INDICES,
     VISIT2,
     apply_bad_prints,
     check_overlap,
     clean,
+    degenerate_smiles,
     detect_bad_prints,
     flat_mask_holdout_path,
     flat_mask_path,
     flat_put_wing,
     flat_wing_mask,
     grid_columns,
+    raw_grid,
     read_smile_csv,
+    read_xlsx_grid,
     splice,
     surface_holdout_path,
     surface_path,
+    suspect_days,
 )
 
 SPLICE_LAST, SPLICE_FIRST = pd.Timestamp("2018-12-31"), pd.Timestamp("2019-01-02")
@@ -183,7 +190,7 @@ def _load(index: str, include_holdout: bool = False) -> pd.DataFrame:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("index", INDICES)
+@pytest.mark.parametrize("index", US_INDICES)
 def test_v2_format(index):
     s = _load(index)
     assert s.columns.equals(grid_columns())
@@ -200,7 +207,7 @@ def test_v2_format(index):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("index", INDICES)
+@pytest.mark.parametrize("index", US_INDICES)
 def test_v2_holdout_is_sealed(index):
     if not surface_path(index).exists():
         pytest.skip(f"{surface_path(index)} not available")
@@ -248,7 +255,7 @@ def test_spx_v2_flat_wing_days():
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("index", INDICES)
+@pytest.mark.parametrize("index", US_INDICES)
 def test_v2_continuity_at_2018_2019(index):
     s = _load(index)
     assert s.index.get_loc(SPLICE_FIRST) == s.index.get_loc(SPLICE_LAST) + 1  # no lost days
@@ -287,3 +294,194 @@ def test_v2_matches_reduced_grids_of_first_batch(index):
         full = s.loc[reduced.index, tenor][reduced.columns]
         raw_like = full.where(full.notna(), reduced)  # cleaned points may be NaN in the v2 grid
         np.testing.assert_array_equal(raw_like.to_numpy(), reduced.to_numpy())
+
+
+# --- European surfaces (third visit, Excel bands) ----------------------------------------------
+
+
+def _write_band_book(path, sheet, ticker, bands) -> None:
+    """``bands``: list of (label, fields, rows); a row is (date, *values) or a single error string."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = sheet
+    col = 1
+    for label, fields, rows in bands:
+        ws.cell(1, col, label)
+        ws.cell(2, col, ticker)
+        for k, field in enumerate(fields):
+            ws.cell(2, col + 1 + k, field)
+        for i, row in enumerate(rows):
+            for k, value in enumerate(row):
+                ws.cell(3 + i, col + k, value)
+        col += len(fields) + 3
+    wb.save(path)
+
+
+def _fields(tenor: str) -> list[str]:
+    names = [f"{m:.1f}" if m not in (80.0, 120.0) else f"{m:.0f}" for m in MONEYNESS]
+    return [f"{tenor}_IMPVOL_{n}%MNY_DF" for n in names]
+
+
+def _band_rows(days, level: float, missing_wings: bool = False) -> list[tuple]:
+    rows = []
+    for i, day in enumerate(days):
+        values = [level + i + 0.1 * j for j in range(9)]
+        if missing_wings:
+            values[0] = values[-1] = None
+        rows.append((day.to_pydatetime(), *values))
+    return rows
+
+
+def _write_eu_books(root, error_band: bool = True) -> list[tuple[str, str]]:
+    """One workbook per tenor; the 12MTH sheet has an error band replaced by a second workbook."""
+    early, late = pd.bdate_range("2019-01-01", periods=3), pd.bdate_range("2019-01-04", periods=3)
+    sources = []
+    for t_i, tenor in enumerate(TENORS):
+        bands = [("late", _fields(tenor), _band_rows(late, 20 + t_i))]
+        if tenor == "12MTH" and error_band:
+            bands.append(("early", _fields(tenor), [("#N/A Invalid Parameter",)]))
+            _write_band_book(
+                root / "fix.xlsx",
+                "fix",
+                "DAX Index",
+                [("early", _fields(tenor), _band_rows(early, 20 + t_i - 3, missing_wings=True))],
+            )
+        else:
+            bands.append(("early", _fields(tenor), _band_rows(early, 20 + t_i - 3, missing_wings=True)))
+        _write_band_book(root / f"{tenor}.xlsx", tenor, "DAX Index", bands)
+        sources.append((f"{tenor}.xlsx", tenor))
+    if error_band:
+        sources.append(("fix.xlsx", "fix"))
+    return sources
+
+
+def test_read_xlsx_grid_assembles_bands_and_sources(tmp_path):
+    sources = _write_eu_books(tmp_path)
+    grid = read_xlsx_grid(sources, "DAX Index", {("12MTH.xlsx", "12MTH", "early")}, root=tmp_path)
+    assert grid.columns.equals(grid_columns())
+    assert list(grid.index) == list(pd.bdate_range("2019-01-01", periods=6))
+    assert grid.index.name == "date"
+    # the early band lacks the wings: NaN, never filled from anywhere else
+    assert grid.loc[:"2019-01-03", (slice(None), 80.0)].isna().all().all()
+    assert grid.loc["2019-01-04":].notna().all().all()
+    assert grid.loc["2019-01-02", ("12MTH", 90.0)] == pytest.approx(20 + 4 - 3 + 1 + 0.1)
+
+
+def test_read_xlsx_grid_rejects_unexpected_error_band_or_ticker(tmp_path):
+    sources = _write_eu_books(tmp_path)
+    with pytest.raises(ValueError, match="error bands"):
+        read_xlsx_grid(sources, "DAX Index", set(), root=tmp_path)
+    with pytest.raises(ValueError, match="ticker"):
+        read_xlsx_grid(sources, "SX5E Index", {("12MTH.xlsx", "12MTH", "early")}, root=tmp_path)
+
+
+def test_read_xlsx_grid_rejects_conflicting_overlap(tmp_path):
+    sources = _write_eu_books(tmp_path, error_band=False)
+    day = pd.bdate_range("2019-01-04", periods=1)
+    _write_band_book(
+        tmp_path / "clash.xlsx", "c", "DAX Index", [("x", _fields("30DAY"), _band_rows(day, 99.0))]
+    )
+    with pytest.raises(ValueError, match="disagree"):
+        read_xlsx_grid([*sources, ("clash.xlsx", "c")], "DAX Index", set(), root=tmp_path)
+
+
+def test_degenerate_smiles_and_suspect_days():
+    s = _smooth_surface()
+    assert not suspect_days(s).any()
+    flat = s.copy()
+    flat.loc[s.index[10], "24MTH"] = 17.0  # a constant smile below the detector threshold
+    assert degenerate_smiles(flat).loc[s.index[10], "24MTH"]
+    assert detect_bad_prints(flat).empty
+    assert suspect_days(flat)[s.index[10]]
+    spiked = s.copy()
+    spiked.loc[s.index[30], ("60DAY", 120.0)] += 8.0  # below the detector threshold, above the suspect one
+    assert detect_bad_prints(spiked).empty
+    assert suspect_days(spiked)[s.index[30]]
+
+
+EU_FIRST = {"sx5e": pd.Timestamp("2006-01-02"), "dax": pd.Timestamp("2012-01-02")}
+EU_FIRST_COMPLETE = {"sx5e": pd.Timestamp("2010-10-19"), "dax": pd.Timestamp("2012-01-02")}
+EU_DAYS = {"sx5e": 5294, "dax": 3745}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("index", EU_INDICES)
+def test_eu_v2_format(index):
+    s = _load(index)
+    assert s.columns.equals(grid_columns())
+    assert s.index.name == "date"
+    assert s.index.is_monotonic_increasing and s.index.is_unique
+    assert s.dtypes.unique().tolist() == [np.dtype(float)]
+    assert s.index[0] == EU_FIRST[index] and s.index[-1] == pd.Timestamp("2026-10-07")
+    assert len(s) == EU_DAYS[index]
+    assert not surface_holdout_path(index).exists() and not flat_mask_holdout_path(index).exists()
+    # complete from the first complete day, except the bad prints
+    later = s.loc[EU_FIRST_COMPLETE[index] :]
+    incomplete = later.index[later.isna().any(axis=1)]
+    assert set(incomplete) <= {pd.Timestamp(d) for d, _ in BAD_PRINTS[index]}
+    flat = load_flat_mask(flat_mask_path(index))
+    assert flat.index.equals(s.index) and flat.columns.equals(s.columns)
+    assert not (flat & s.isna()).to_numpy().any()
+
+
+@pytest.mark.slow
+def test_sx5e_wings_missing_before_2010_10_19():
+    s = _load("sx5e")
+    early = s.loc[:"2010-10-18"]
+    wings = early.loc[:, (slice(None), [80.0, 120.0])]
+    assert wings.notna().to_numpy().sum() < 20  # a single stray day (2008-10-23) carries a few wing values
+    assert early.loc[:, (slice(None), [90.0, 100.0, 110.0])].notna().all().all()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("index", EU_INDICES)
+def test_eu_raw_matches_tidy_bands_table(index):
+    """The reader in the repo gives the same values as the independent parse of the visit-3 workbooks."""
+    path = dataset.ROOT / "data" / "interim" / "visita3" / "bands.parquet"
+    if not path.exists():
+        pytest.skip(f"{path} not available")
+    from volsurf.bdh import grid_point
+
+    tidy = pd.read_parquet(path)
+    books = {book for book, _ in dataset.EU_SOURCES[index]}
+    sheets = {sheet for _, sheet in dataset.EU_SOURCES[index]}
+    tidy = tidy[tidy.book.isin(books) & tidy.sheet.isin(sheets) & tidy.field.str.contains("IMPVOL")]
+    wide = tidy.pivot(index="date", columns="field", values="value")
+    wide.columns = pd.MultiIndex.from_tuples(
+        [grid_point(f) for f in wide.columns], names=["tenor", "moneyness"]
+    )
+    raw = raw_grid(index)
+    wide = wide.reindex(index=raw.index, columns=raw.columns)
+    np.testing.assert_array_equal(raw.to_numpy(), wide.to_numpy())
+
+
+@pytest.mark.slow
+def test_dax_short_tenors_match_superseded_workbook():
+    """Where the partial first DAX request (2012-2018) has values, they equal the yearly re-download."""
+    from volsurf.bdh import merge_pieces, read_bands, to_grid_piece
+
+    path = dataset.VISIT3 / "I_DAX_R1_R2_R3_VAL.xlsx"
+    if not path.exists():
+        pytest.skip(f"{path} not available")
+    s = raw_grid("dax")
+    for tenor in ("30DAY", "3MTH", "6MTH"):
+        old = merge_pieces(
+            [to_grid_piece(b.frame) for b in read_bands(path, f"R1_{tenor}") if b.error is None]
+        )
+        old = old.dropna(how="all")
+        assert len(old) > 1000
+        new = s.loc[old.index, old.columns]
+        same = (old.to_numpy() == new.to_numpy()) | old.isna().to_numpy()
+        assert same.all()
+
+
+@pytest.mark.slow
+def test_sx5e_continuity_at_source_join():
+    """2011-12-30 (2005-2011 workbook) to 2012-01-02 (main workbook): no lost day, and the short
+    tenors move as on any other day. The 6-24 month smiles are not checked: their skew jumps at the
+    join and stays high until April 2012 (no overlap to tell a source change from a real episode)."""
+    s = _load("sx5e")
+    last, first = pd.Timestamp("2011-12-30"), pd.Timestamp("2012-01-02")
+    assert s.index.get_loc(first) == s.index.get_loc(last) + 1
+    assert s.loc[[last, first]].notna().all().all()
+    _assert_ordinary_move(s[["30DAY", "60DAY", "3MTH"]].diff().abs(), first, 0.995)
