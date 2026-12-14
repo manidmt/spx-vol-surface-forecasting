@@ -1,0 +1,10 @@
+name = "comb_skill_ndx"
+kind = "combination"
+surface = "ndx_v2"
+
+[params]
+members = ["convlstm_ndx", "cnn_conv_head_ndx", "ar1_rolling252_huber_ndx"]
+reference = "persistence_ndx"
+scheme = "skill"
+window = 252
+min_history = 252

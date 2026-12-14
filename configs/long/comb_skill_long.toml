@@ -1,0 +1,10 @@
+name = "comb_skill_long"
+kind = "combination"
+surface = "spx_v2"
+
+[params]
+members = ["convlstm_long", "cnn_conv_head_long", "cnn_linear_long", "ar1_rolling252_huber_long"]
+reference = "persistence_long"
+scheme = "skill"
+window = 252
+min_history = 252
