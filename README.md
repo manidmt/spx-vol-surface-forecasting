@@ -644,6 +644,37 @@ Values are vol points per day per unit of vega.
 - Four rolls have no exit quote and are dropped. Picking another contract with hindsight would
   select on future availability.
 
+**Weekly straddle on the cheapest vehicle** (pre-registered; `volsurf.straddle_weekly`,
+`scripts/weekly_straddle.py`).
+
+- **Set-up:** a cost gate run before any P&L showed that SPY options cost the least to cross
+  (0.19 vol points per unit of vega per round trip, 9 % of the perfect-foresight ceiling), so SPY is
+  the primary vehicle and QQQ the replica. Each week the data request fixed one pair ex ante: the
+  monthly expiry closest to 30 days and the strike closest to the close. The straddle is bought or
+  sold at the first close of the week according to the sign of the ConvLSTM forecast at the 30-day
+  ATM node. It is delta-hedged daily and closed at the first session of the next week. A week
+  without both legs quoted at the exit is dropped, never replaced. Window: 2021-2026. Inference:
+  moving-block bootstrap (blocks of 4 weeks), Holm over H1 and H2.
+
+| Test (2021-01 to 2026-09) | Weeks | Mean per week [95 % CI] | Verdict |
+|---|---|---|---|
+| H1 SPY ConvLSTM net > 0 | 253 | −0.406 [−0.765, −0.099] | rejected |
+| H2 SPY ConvLSTM − short > 0 | 253 | −0.322 [−0.607, −0.036] | rejected |
+| H3 QQQ ConvLSTM net > 0 (replica) | 229 | −0.464 [−0.902, −0.104] | rejected |
+
+- **Cheap crossing does not rescue it.** In SPY the strategy already loses 0.22 per week at mid,
+  and crossing adds 0.19. Leaving the position unhedged or adding commissions does not change the
+  sign.
+- **The hit rate is the base rate.** The sign matches the change in the contract's IV in 56 % of
+  the SPY weeks, but the contract's IV rises in 56 % of the weeks, so always buying hits as often.
+  The mean of `sign × ΔIV` is +0.12 [−0.06, +0.29].
+- **No vehicle and no rule is positive net.** The ConvLSTM loses in all seven vehicles (SPY, QQQ,
+  SPX, NDX, RUT, Euro Stoxx 50, DAX; descriptive), and so do selling, buying, mean reversion,
+  reversal and the forecast combination. Across vehicles the net result follows the spread
+  (Spearman −0.96), while capture does not grow with the spread (+0.04).
+- **Consequence fixed in advance:** directional vega strategies on the one-day signal are closed.
+  The signal forecasts the mark, but neither monthly nor weekly holding turns it into a net profit.
+
 ## Repository layout
 
 ```
