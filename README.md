@@ -438,15 +438,31 @@ Clark-West p < 0.001 for every model. The combination is evaluated from 2016 (2,
   (DAX) of persistence MAE, with intervals entirely beyond the 0.3 % margin.
 - **The European long tenors are dirtier.** Many one-day errors stay below the detector threshold:
   near-constant smiles at a level 3-15 points away from the neighbouring days, mostly at 12-24 months.
-  Most of the gain sits there (CNN −3 to −6 % at 24 months, −1 % at 30 days). Without days that touch a
-  suspect point (a detector score above 6, or a smile spanning less than 0.5 vol points), no single
-  model is significant any more in either market; the combination still is (−1.45 % and −1.25 %).
+  Most of the gain sits there (CNN −3 to −6 % at 24 months, −1 % at 30 days).
+- **Robustness to cleaning differs by market.**
+  - *Suspect days removed.* This filter drops days that touch a suspect point: a detector score above 6,
+    or a smile spanning less than 0.5 vol points. Without them, no single model is significant any more
+    in either market. The combination still is: −1.45 % in the SX5E (2,522 days) and −1.25 % in the DAX
+    (2,565 days).
+  - *Flat wings removed.* Without days with flat-extrapolated points, the combination holds in the SX5E
+    (−1.89 %, 2,547 days) but not in the DAX (−1.19 %, Holm p 0.13, 2,177 days). So the DAX gain is not
+    robust to every cleaning.
+  - *The suspect-day filter is for evaluation only.* It selects days with hindsight: the detector at t
+    uses t+1. It does not identify Bloomberg errors and could not be used to trade.
+  - *How much of the gain sits on excluded days* (SX5E / DAX): 56 % / 80 % for the CNN, 24 % / 46 % for
+    the ConvLSTM and 42 % / 47 % for the combination. This fits a reversion of anomalous marks, but it
+    does not show that errors explain most of each model's gain.
+  - *Absolute size.* The combination's primary gain is about 0.011 vol points per node and day.
 - **Not a wider margin than in the US.** On 2,355 dates common to the five markets (2016-2026), the
   ConvLSTM gains 1.33 % (SPX), 1.30 % (NDX), 1.02 % (RUT), 0.68 % (SX5E) and 0.80 % (DAX); the
   three-member combination (ConvLSTM, CNN, AR(1)) gains 1.57 %, 1.79 %, 1.58 %, 1.44 % and 1.62 %.
   European minus mean US: ConvLSTM −0.53 % [−1.28; +0.18] (SX5E) and −0.42 % [−1.29; +0.59] (DAX);
   combination −0.20 % [−0.94; +0.49] and −0.03 % [−0.94; +0.96]. All four are indeterminate against the
-  ±0.3 % margin, and stay so without suspect days.
+  ±0.3 % margin, and stay so without suspect days. The common dates are computed per method: 2,355 for
+  the ConvLSTM and 2,248 for the combination (1,902 and 1,823 without suspect days).
+  - *Same dates for both methods.* Requiring both methods in all five markets (2,248 dates) gives ConvLSTM
+    gaps of −0.44 [−1.22; +0.31] (SX5E) and −0.28 [−1.19; +0.77] (DAX) percentage points.
+  - *Caveats.* Common dates do not align closing times. Indeterminate does not mean equivalent.
 
 **Pooled training on the three indices** (pre-registered). One network trained on the pairs of SPX,
 NDX and RUT together, about 2.3 times the training pairs of the SPX alone. Each index keeps its own
