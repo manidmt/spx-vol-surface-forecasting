@@ -675,6 +675,46 @@ Values are vol points per day per unit of vega.
 - **Consequence fixed in advance:** directional vega strategies on the one-day signal are closed.
   The signal forecasts the mark, but neither monthly nor weekly holding turns it into a net profit.
 
+**Is the gain over persistence noise in the Bloomberg mark?** (pre-registered; `volsurf.mark_noise`,
+`scripts/mark_noise.py`; a diagnostic, no P&L).
+
+- **Question:** an OVDV mark is a fitted surface. If today's mark carries an error that disappears
+  tomorrow, a model can "forecast" its reversal and beat persistence without knowing anything about
+  the market. No contract trades that error.
+- **Set-up:** for a listed contract (fixed expiry and strike) on consecutive sessions, compare the
+  change of its quoted implied vol, `Δc`, with the change of the OVDV mark read at the contract's
+  own coordinates each day (moneyness K/S and calendar days to expiry; linear in moneyness and in
+  total variance, no extrapolation), `Δm*`. The forecast `f` is the predicted surface for tomorrow
+  at today's coordinates minus today's mark. The estimand is
+  `R = Cov(f, Δc) / Cov(f, Δm*)`: the share of the forecast's covariance with the mark that survives
+  on the contract. A mark error only enters the denominator. Moving-block bootstrap, 10,000
+  resamples.
+- **Primary** (ConvLSTM, SPXW ~30-day ATM one-day trades, 2021-2026, 540 days): slope of `Δm*` on
+  `f` 0.81 [0.40, 1.17], slope of `Δc` on `f` 0.93 [0.49, 1.34], **R = 1.15 [1.00, 1.32]**:
+  the pre-registered reading is *mostly real dynamics*. The forecast covaries with the contract's
+  IV at least as much as with the mark. MAE gains at the contract coordinates: +2.5 % on the mark,
+  +4.4 % on the contract (both CIs include zero).
+- **Control:** the AR(1), which captured nothing on quoted IVs in the straddle backtest, has a
+  slope on the mark that is not distinguishable from zero, so its R is undefined, as expected.
+- **Other samples** (descriptive): SPX 3-month contracts held a month (2008-2020: R 0.93
+  [0.68, 1.18]; 2021-2026: 0.97 [0.86, 1.09]), 6-month (1.03 [0.90, 1.19]), ~1-month (1.13
+  [0.97, 1.42]) and weekly ~30-day panels (1.23 [1.07, 1.35]). The CNN, the linear twin and the
+  equal-weight combination give the same picture. The signed capture is practically the same on the
+  mark and on the contract in every sample.
+- **There is measurable mark noise at 1-6 months, but the model does not use it.** The mark
+  reverts towards the contract: the slope of `Δm*` on today's mark-contract gap is −0.26 to −0.66,
+  and the contract does not move. The forecast does not load on that gap (slope ≈ 0), and
+  orthogonalising `f` to it leaves R unchanged. At 30 days it is the contract quote (17:00 mids)
+  that moves towards the mark. With Bloomberg's pre-close IVOL_MID, R is 1.09 [0.99, 1.32].
+- **Caveats.** The no-extrapolation rule keeps only 30-day contracts with 31-32 days to expiry:
+  only Mondays and Tuesdays (540 of 1,393 days). A check outside the plan uses all days, with the
+  30-day vol held flat below 30 days. It gives R = 0.77 [0.52, 0.91]: same label, but up to about a
+  quarter of the 30-day signal may be mark. The test only covers the liquid ATM region (30 days to 6
+  months); the 12-24 month tenors, where the AR(1) gains from noise reversion, have no contracts here.
+- **Reading:** in the liquid part of the surface, the ~1 % gain over persistence is mostly
+  information about the market, not cleaning of the Bloomberg mark. Trading costs are what stop it
+  from being harvested.
+
 ## Repository layout
 
 ```
