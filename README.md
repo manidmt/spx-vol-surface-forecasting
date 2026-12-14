@@ -569,6 +569,38 @@ Values are vol points per day per unit of vega.
   - Its worst day is twice that of the constant book, and the maximum drawdown is about twice as
     large.
 
+**Monthly straddle on listed contracts** (pre-registered; `volsurf.straddle_monthly`,
+`scripts/monthly_straddle.py`).
+
+- **Set-up:** on the first session of each month, buy or sell the ATM straddle on the listed expiry
+  closest to 3 months (6 months as a secondary test) according to the sign of the ConvLSTM forecast
+  change at the ATM node. The expiry is the closest one among the downloaded contracts with both legs
+  quoted. The position is delta-hedged daily with the put-call parity forward and closed at the next
+  roll. P&L is in vol points per unit of entry vega, net of the half-spread of both legs at entry
+  and exit. Confirmation window: SPX 2008-2020 (155 rolls). Inference: moving-block bootstrap (blocks
+  of 3 rolls), Holm over the four confirmatory tests.
+
+| Test (SPX, 2008-2020) | Mean per roll [95 % CI] | Verdict |
+|---|---|---|
+| H1 ConvLSTM net > 0 | −0.785 [−1.378, −0.151] | rejected |
+| H2 ConvLSTM − short / mean reversion / reversal | −0.671 / +0.011 / −0.083 | not confirmed |
+| H3 ConvLSTM 6M net > 0 (154 rolls) | −0.572 [−1.021, −0.096] | rejected |
+
+- **The spread is the cost.** At mid the strategy makes −0.07 [−0.66, +0.60] per roll, so there is
+  no evidence of a gross gain or a gross loss. Crossing the spread costs about 0.72 per roll.
+- **A one-day signal does not call the one-month direction.** The sign matches the change in the
+  contract's IV in 51 % of the rolls (79/155). The mean of `sign × ΔIV` is +0.31 [−0.05, +0.65]. No
+  control is positive net in the SPX: systematic selling makes +0.60 at mid but −0.11 net.
+- **Replications** (NDX, RUT, Euro Stoxx 50 and DAX, 2021-2026, descriptive) are negative too:
+  pooled −0.54 per roll at 3 months and −0.45 at 6 months.
+- **Contract IV and the constant-maturity mark diverge** in 2021-2026: the contract's IV rises while
+  the 3-month ATM mark falls. A fixed strike slides along the skew as the index moves: the gap
+  correlates 0.88-0.97 with the initial slope of the smile times the change in K/S in the five
+  markets. This is why a signal on constant-maturity marks does not carry over to a fixed contract.
+  The decomposition is a post-hoc diagnostic.
+- Four rolls have no exit quote and are dropped. Picking another contract with hindsight would
+  select on future availability.
+
 ## Repository layout
 
 ```
