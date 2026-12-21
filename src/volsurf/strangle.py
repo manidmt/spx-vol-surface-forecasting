@@ -24,12 +24,13 @@ from volsurf.straddle_monthly import (
 def monthly_pairs(panel: pd.DataFrame, rolls: pd.DatetimeIndex) -> pd.DataFrame:
     """Expiry, put strike and call strike requested from each roll date (NaN when a leg is missing).
 
-    ``panel``: parsed quotes of the strangle panel (``option_frame`` columns and ``req_from``).
+    ``panel``: parsed quotes of the strangle panel (``option_frame`` columns, ``req_from`` and
+    ``req_to``). A request that also ends on the roll date is the last day of the previous pair.
     """
-    start = pd.to_datetime(panel["req_from"].astype(str))
+    start, end = (pd.to_datetime(panel[c].astype(str)) for c in ("req_from", "req_to"))
     rows = []
     for t in rolls:
-        x = panel[start == t].drop_duplicates("ticker")
+        x = panel[(start == t) & (end > t)].drop_duplicates("ticker")
         puts, calls = x[x["cp"] == "P"], x[x["cp"] == "C"]
         row = {"entry": t, "expiry": pd.NaT, "put": np.nan, "call": np.nan}
         if len(puts) == 1 and len(calls) == 1 and puts["expiry"].iloc[0] == calls["expiry"].iloc[0]:

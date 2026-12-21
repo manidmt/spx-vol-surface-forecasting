@@ -61,11 +61,12 @@ def test_a_missing_leg_drops_the_month():
 def test_monthly_pairs_need_both_legs_requested_from_the_roll_date():
     panel = pd.DataFrame(
         {
-            "ticker": ["a", "b", "c", "d"],
-            "req_from": ["20210401", "20210401", "20210503", "20210505"],
+            "ticker": ["a", "b", "c", "d", "e"],
+            "req_from": ["20210401", "20210401", "20210503", "20210505", "20210401"],
+            "req_to": ["20210503", "20210503", "20210601", "20210601", "20210401"],
             "expiry": EXPIRY,
-            "cp": ["P", "C", "P", "C"],
-            "strike": [95.0, 105.0, 96.0, 106.0],
+            "cp": ["P", "C", "P", "C", "C"],
+            "strike": [95.0, 105.0, 96.0, 106.0, 104.0],
         }
     )
     pairs = st.monthly_pairs(panel, pd.DatetimeIndex(["2021-04-01", "2021-05-03"]))
