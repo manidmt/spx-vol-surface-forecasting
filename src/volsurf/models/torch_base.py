@@ -26,6 +26,7 @@ import torch
 from torch import nn
 
 from volsurf.data import grid_shape
+from volsurf.dataset import flat_wing_mask
 from volsurf.models.base import Forecaster
 
 
@@ -241,6 +242,11 @@ class TorchForecaster(Forecaster):
     is fitted on the rows that the networks are optimised on, leaving out the early-stopping split
     (``scale_rows="training"``). ``scale_rows="all"`` reproduces the earlier trainer, which also
     used the early-stopping split; it is kept only to reproduce runs made before the change.
+
+    ``skip_flat_targets=True`` leaves out of the loss, the early stopping and the target scale every
+    grid point whose change is not observed on both days: flat-extrapolated at either end
+    (``flat_wing_mask``) or missing. A day then trains the network with the points it does have,
+    instead of being dropped when one is missing. The inputs do not change.
     """
 
     def __init__(
@@ -269,6 +275,7 @@ class TorchForecaster(Forecaster):
         gate_constant: bool = False,
         gate_window: int = 21,
         scale_rows: str = "training",
+        skip_flat_targets: bool = False,
     ) -> None:
         super().__init__()
         self.name = name
@@ -318,6 +325,7 @@ class TorchForecaster(Forecaster):
         if scale_rows not in ("training", "all"):
             raise ValueError("scale_rows must be 'training' or 'all'")
         self.scale_rows = scale_rows
+        self.skip_flat_targets = skip_flat_targets
         self.gate_experts = gate_experts
         self.gate_constant = gate_constant
         self.gate_window = gate_window
@@ -360,8 +368,14 @@ class TorchForecaster(Forecaster):
             for block in blocks:
                 levels = block.ffill().to_numpy(dtype=float).reshape(len(block), n_tenors, n_moneyness)
                 X = make_windows(levels, self.lookback, self.memory)
-                Y = block.diff().shift(-1).to_numpy(dtype=np.float32)
-                ok = np.isfinite(X).all(axis=(1, 2, 3, 4)) & np.isfinite(Y).all(axis=1)
+                Y = block.diff().shift(-1).to_numpy(dtype=np.float32, copy=True)
+                if self.skip_flat_targets:
+                    flat = flat_wing_mask(block).to_numpy()
+                    Y[:-1][flat[:-1] | flat[1:]] = np.nan
+                    has_target = np.isfinite(Y).any(axis=1)
+                else:
+                    has_target = np.isfinite(Y).all(axis=1)
+                ok = np.isfinite(X).all(axis=(1, 2, 3, 4)) & has_target
                 if self.n_exog:
                     Z = exog.to_numpy(dtype=np.float32)
                     ok &= np.isfinite(Z).all(axis=1)
@@ -522,7 +536,7 @@ class TorchForecaster(Forecaster):
             "sd_change": Xtr[:, 0].std(),
             "mu_level": Xtr[:, 1].mean(),
             "sd_level": Xtr[:, 1].std(),
-            "sd_y": Ytr.std(axis=0),
+            "sd_y": np.nanstd(Ytr, axis=0) if self.skip_flat_targets else Ytr.std(axis=0),
             "sd_memory": Xtr[:, 2:].std(axis=(0, 2, 3, 4)),
         }
         flat = ~(stats["sd_y"] > 0)
@@ -553,6 +567,18 @@ class TorchForecaster(Forecaster):
         """``X`` scaled with the first surface's statistics, on the device."""
         return torch.tensor(self._scale_array(X, self.stats[0]), device=self.device)
 
+    def _loss(self) -> Callable[[torch.Tensor, torch.Tensor], torch.Tensor]:
+        """Mean Huber loss, over the finite targets only when ``skip_flat_targets`` is set."""
+        huber = nn.HuberLoss(delta=self.huber_delta)
+        if not self.skip_flat_targets:
+            return huber
+
+        def masked(forecast: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+            known = torch.isfinite(target)
+            return huber(forecast[known], target[known])
+
+        return masked
+
     def _train(
         self,
         inputs: list[torch.Tensor],
@@ -582,7 +608,7 @@ class TorchForecaster(Forecaster):
         net = net.to(self.device)  # .to(device) ≈ placing on GPU
         # ≈ model.compile(optimizer=AdamW(...), loss=Huber(delta))
         opt = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
-        loss_fn = nn.HuberLoss(delta=self.huber_delta)
+        loss_fn = self._loss()
         # early stopping ≈ EarlyStopping(monitor="val_loss", patience, restore_best_weights=True)
         best, best_state, wait = np.inf, None, 0
         for epoch in range(self.epochs):  # noqa: B007 (the last epoch is returned)
