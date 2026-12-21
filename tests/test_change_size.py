@@ -96,3 +96,14 @@ def test_crps_of_the_true_distribution_is_lower_and_close_to_the_exact_value():
     assert good == pytest.approx(
         1 / np.sqrt(np.pi), rel=0.06
     )  # E|X - X'| / 2; the 19 levels leave the tails out
+
+
+def test_network_trains_when_a_point_starts_late_and_misses_days():
+    s = simulated_surface(300)
+    s.iloc[:90, 0] = np.nan
+    s.iloc[150:160, 0] = np.nan
+    net, log = cs.walk_forward_net(
+        s, cs.own_inputs(s), s.index[280], s.index[290], seeds=1, epochs=5, device="cpu"
+    )
+    assert np.isfinite(net).all(axis=None)
+    assert np.isfinite(log[0]["val_net"]) and log[0]["val_net"] <= log[0]["val_linear"]

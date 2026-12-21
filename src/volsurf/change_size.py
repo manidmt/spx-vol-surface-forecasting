@@ -175,15 +175,20 @@ class ScaleNet:
 
     def fit(self, channels: np.ndarray, X: np.ndarray, size: np.ndarray) -> "ScaleNet":
         """All arrays hold the days before the refit date only."""
+        # a point without quotes yet has no level or EWMA: its days cannot enter a window
+        known = np.isfinite(channels).all(axis=(1, 2, 3))
         usable = np.isfinite(X).all(axis=(1, 2)) & np.isfinite(size).any(axis=1)
-        usable[: self.lookback + 1] = False
+        usable[: self.lookback] = False
+        for k in range(1, self.lookback + 1):
+            usable[k:] &= known[:-k]
         rows = np.flatnonzero(usable)
         n_val = max(int(self.val_frac * len(rows)), 20)
         cut = rows[-n_val]
         self.linear = LogLinearScale().fit(X, size)
         offset = LogLinearScale().fit(X[:cut], size[:cut]).log_scale(X[rows])
-        self.mu = channels[1:cut].mean(axis=(0, 2, 3), keepdims=True)[0]
-        self.sd = channels[1:cut].std(axis=(0, 2, 3), keepdims=True)[0]
+        seen = channels[:cut][known[:cut]]
+        self.mu = seen.mean(axis=(0, 2, 3), keepdims=True)[0]
+        self.sd = seen.std(axis=(0, 2, 3), keepdims=True)[0]
         W = self._windows(channels, rows)
         off = torch.tensor(offset, dtype=torch.float32, device=self.device)
         a = torch.tensor(size[rows], dtype=torch.float32, device=self.device)
@@ -211,6 +216,8 @@ class ScaleNet:
                 return self._loss(off[n:] + net(W[n:]), a[n:]).item()
 
         start = best = validation()
+        if not np.isfinite(start):
+            raise ValueError("the linear model has no finite validation loss")
         state, wait = {k: v.clone() for k, v in net.state_dict().items()}, 0
         for epoch in range(self.epochs):  # noqa: B007 (the last epoch is logged)
             for b in torch.randperm(n, device=self.device).split(self.batch):
