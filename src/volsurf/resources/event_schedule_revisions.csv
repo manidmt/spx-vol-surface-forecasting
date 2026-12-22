@@ -16,7 +16,46 @@
 # H https://www.bls.gov/news.release/archives/empsit_11202025.htm (released 2025-11-20)
 # I PNC Economics, Weekly Economic Roundup, 24 November 2025
 # J https://www.bls.gov/schedule/2019/home.htm (releases missing from the Bloomberg export)
+# Added 2026-12-22 for 2005-2018 (retrieved that day; decision day = last meeting day):
+# K https://www.federalreserve.gov/boarddocs/press/monetary/2005/20050909/default.htm
+# L https://www.federalreserve.gov/newsevents/pressreleases/monetary20060720b.htm
+# M https://www.federalreserve.gov/newsevents/pressreleases/monetary20090213a.htm
+# N https://www.federalreserve.gov/monetarypolicy/fomcminutes20110809.htm (released 2011-08-30; the change may have been
+#   public some days earlier)
+# O https://www.federalreserve.gov/newsevents/pressreleases/monetary20120516b.htm
+# P https://www.bls.gov/bls/updated_release_schedule.htm (lapse of 2013-10-01 to 2013-10-16; no announcement dates)
+# Q https://www.calculatedriskblog.com/2013/10/bls-september-employment-report-to-be.html (BLS table as of 2013-10-17)
+# R https://www.bls.gov/blog/2013/adjusted-news-release-schedule-new-monthly-labor-review-article-and-women-s-earnings-report.htm
+#   (2013-10-31: full schedule for the rest of 2013 updated; the CPI date is not quoted)
 event,date,known_from,withdrawn_from,note,source
+fomc,2006-02-01,,2005-09-09,January 31-February 1 meeting shortened to one day,K
+fomc,2006-01-31,2005-09-09,,January 31 meeting; replaces 2006-02-01,K
+fomc,2006-10-24,,2006-07-20,October meeting extended to two days,L
+fomc,2006-10-25,2006-07-20,,October 24-25 meeting; replaces 2006-10-24,L
+fomc,2009-03-17,,2009-02-13,March meeting extended to two days,M
+fomc,2009-03-18,2009-02-13,,March two-day meeting; replaces 2009-03-17,M
+fomc,2009-08-11,,2009-02-13,August meeting extended to two days,M
+fomc,2009-08-12,2009-02-13,,August two-day meeting; replaces 2009-08-11,M
+fomc,2009-09-22,,2009-02-13,September meeting extended to two days,M
+fomc,2009-09-23,2009-02-13,,September two-day meeting; replaces 2009-09-22,M
+fomc,2009-12-15,,2009-02-13,December meeting extended to two days,M
+fomc,2009-12-16,2009-02-13,,December two-day meeting; replaces 2009-12-15,M
+fomc,2011-09-20,,2011-08-30,September meeting extended to two days,N
+fomc,2011-09-21,2011-08-30,,September 20-21 meeting; replaces 2011-09-20,N
+fomc,2012-07-31,,2012-05-16,July meeting extended to two days,O
+fomc,2012-08-01,2012-05-16,,July two-day meeting; replaces 2012-07-31,O
+fomc,2012-09-12,,2012-05-16,September meeting extended to two days,O
+fomc,2012-09-13,2012-05-16,,September two-day meeting; replaces 2012-09-12,O
+fomc,2012-12-11,,2012-05-16,December meeting extended to two days,O
+fomc,2012-12-12,2012-05-16,,December two-day meeting; replaces 2012-12-11,O
+nfp,2013-10-04,,2013-10-01,September 2013 Employment Situation original date; withdrawn by the lapse,P
+nfp,2013-10-22,2013-10-17,,September 2013 Employment Situation revised date,P Q
+nfp,2013-11-01,,2013-10-17,October 2013 Employment Situation original date,P Q
+nfp,2013-11-08,2013-10-17,,October 2013 Employment Situation revised date,P Q
+cpi,2013-10-16,,2013-10-01,September 2013 CPI original date; withdrawn by the lapse,P
+cpi,2013-10-30,2013-10-17,,September 2013 CPI revised date,P Q
+cpi,2013-11-15,,2013-10-31,October 2013 CPI original date; withdrawal date inferred from R,P R
+cpi,2013-11-20,2013-11-19,,October 2013 CPI revised date; no announcement date,P
 cpi,2019-01-11,,,December 2018 CPI; missing from the Bloomberg export,J
 nfp,2019-01-04,,,December 2018 Employment Situation; missing from the Bloomberg export,J
 fomc,2020-03-18,,2020-03-15,March 17-18 meeting cancelled; replaced by the unscheduled meeting of 2020-03-15,D E

@@ -76,6 +76,10 @@ def test_load_event_schedule(tmp_path: Path) -> None:
         (schedule["known_from"] == pd.Timestamp.min) & (schedule["withdrawn_from"] == pd.Timestamp.max)
     ]
     by_event = {name: pd.DatetimeIndex(group["date"]) for name, group in always.groupby("event")}
+    # Releases before 2019 come from the BLS resource.
+    assert (by_event["cpi"].year < 2019).sum() == 14 * 12 - 2  # two were moved in 2013
+    assert (by_event["nfp"].year < 2019).sum() == 14 * 12 - 2
+    by_event = {name: dates[dates.year >= 2019] for name, dates in by_event.items()}
     # The January 2019 releases missing from the export come from the revisions resource.
     assert by_event["cpi"].tolist() == list(pd.to_datetime(["2019-01-11", "2024-02-13", "2024-03-12"]))
     assert by_event["nfp"].tolist() == list(pd.to_datetime(["2019-01-04", "2024-02-02", "2024-03-08"]))
@@ -86,6 +90,29 @@ def test_load_event_schedule(tmp_path: Path) -> None:
     cancelled = _entry(schedule, "fomc", "2020-03-18")
     assert cancelled["known_from"] == pd.Timestamp.min
     assert cancelled["withdrawn_from"] == pd.Timestamp("2020-03-15")
+
+
+def test_event_schedule_before_2019(eco_2025: Path) -> None:
+    schedule = features.load_event_schedule(eco_2025)
+    final = schedule[(schedule["withdrawn_from"] == pd.Timestamp.max) & (schedule["date"] < "2019")]
+    counts = final.groupby([final["event"], final["date"].dt.year]).size().unstack()
+    assert counts.columns.tolist() == list(range(2005, 2019))
+    assert (counts.loc[["cpi", "nfp"]] == 12).all().all() and (counts.loc["fomc"] == 8).all()
+    assert (final["date"].dt.weekday < 5).all()
+    # Unscheduled decisions are not in the schedule.
+    assert not schedule["date"].isin(pd.to_datetime(["2007-08-17", "2008-01-22", "2008-10-08"])).any()
+
+    # The lapse of October 2013: nothing expected on the original date, the new one known in advance.
+    index = pd.bdate_range("2013-10-01", "2013-10-31", name="date")
+    flags = features.calendar_features(index, schedule)
+    on = {name: flags.index[flags[f"{name}_next"] == 1] for name in ("nfp", "cpi", "fomc")}
+    assert on["nfp"].tolist() == [pd.Timestamp("2013-10-21")]
+    assert on["cpi"].tolist() == [pd.Timestamp("2013-10-29")]
+    assert on["fomc"].tolist() == [pd.Timestamp("2013-10-29")]
+    # A meeting extended to two days: only the new decision day is flagged.
+    index = pd.bdate_range("2009-03-02", "2009-03-31", name="date")
+    flags = features.calendar_features(index, schedule)
+    assert flags.index[flags["fomc_next"] == 1].tolist() == [pd.Timestamp("2009-03-17")]
 
 
 def test_load_event_schedule_revisions(eco_2025: Path) -> None:

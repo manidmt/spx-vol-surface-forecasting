@@ -751,8 +751,31 @@ centred on persistence with the past forecast ratios. Score: CRPS (19 quantiles)
 - **Calibration:** the naive 90 % band covers 94.6 % of the changes in calm markets and 82.7 % in
   turbulent ones; the log-linear band covers 91.4 % and 90.8 % and is 9 % narrower on average.
 - It holds at every tenor and in every year, and on NDX (−3.9 %) and RUT (−3.7 %).
-- **Not in the model:** since 2019 the 30-day move on FOMC days is 33 % larger than forecast relative
-  to other days, 25 % on payroll days and 11 % on CPI days (descriptive, 61 to 95 days, no interval).
+- **A lead, tested next:** since 2019 the 30-day move on FOMC days is 33 % larger than forecast
+  relative to other days, 25 % on payroll days and 11 % on CPI days (descriptive, 61 to 95 days, no
+  interval).
+
+**Do scheduled announcements help?** No (pre-registered; `scripts/announcement_days.py`). The calendar
+of FOMC decisions, payrolls and CPI releases was extended back to 2005 from the Federal Reserve and the
+BLS yearly schedules, checked against ALFRED, with moved dates known only from their announcement. The
+log-linear model gets one coefficient per announcement and tenor, shrunk by the number of announcements
+seen. The lead came from 2019-2026, so the confirmatory sample is SPX 2009-2018: 293 announcement days
+out of 2,389.
+
+| Test (SPX 2009-2018) | Estimate [95 % CI] | Reading |
+|---|---|---|
+| Size over forecast, announcement days vs other days | +1.0 % [−6.4, +10.1] | not shown |
+| CRPS on announcement days, with vs without the calendar | +0.07 % [−0.06, +0.22] | equivalent |
+| CRPS on all days | +0.01 % [0.00, +0.03] | equivalent |
+
+- With made-up dates and an effect as large as the lead, the first test finds it 97 % of the time. The
+  second is significant in 62 %, so on its own it would say less.
+- The size effect appears only in the years that suggested it (2019-2026: +16 % [+1.5, +31]), and even
+  there the calendar does not improve the forecast (−0.05 % [−0.18, +0.14]). Whether the effect began
+  around 2019 or is chance is not identified.
+- NDX and RUT agree: no gain on announcement days in any period. Modelling the day after an announcement
+  does not help either (−0.13 % [−0.56, +0.25]).
+- The size model stays without a calendar.
 
 ## Repository layout
 

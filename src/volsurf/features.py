@@ -36,13 +36,17 @@ def load_event_schedule(path_eco: Path = ECO_PATH) -> pd.DataFrame:
 
     One row per (event, date), with the closes between which that date was part of the published
     schedule: the entry is known at the close of d iff ``known_from <= d < withdrawn_from``. Final
-    dates (the FOMC resource and the Bloomberg ``release_date``) are always known and never withdrawn
-    (``Timestamp.min`` / ``Timestamp.max``) unless ``event_schedule_revisions.csv`` lists them; that
-    file also adds withdrawn original dates and releases missing from the export.
+    dates (the FOMC and BLS resources and, from 2019, the Bloomberg ``release_date``) are always
+    known and never withdrawn (``Timestamp.min`` / ``Timestamp.max``) unless
+    ``event_schedule_revisions.csv`` lists them; that file also adds withdrawn original dates and
+    releases missing from the export.
     """
     fomc = _read_resource("fomc_meetings.csv", parse_dates=["decision_date"])
     eco = pd.read_csv(path_eco, parse_dates=["release_date"])
-    finals = [pd.DataFrame({"event": "fomc", "date": fomc["decision_date"]})]
+    finals = [
+        pd.DataFrame({"event": "fomc", "date": fomc["decision_date"]}),
+        _read_resource("bls_releases.csv", parse_dates=["date"])[["event", "date"]],
+    ]
     for name, ticker in _ECO_TICKERS.items():
         finals.append(pd.DataFrame({"event": name, "date": eco.loc[eco["ticker"] == ticker, "release_date"]}))
     final = pd.concat(finals, ignore_index=True).dropna().drop_duplicates()
