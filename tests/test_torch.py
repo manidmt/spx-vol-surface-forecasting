@@ -195,3 +195,36 @@ def test_scaling_statistics_ignore_the_validation_split(synthetic_surface, scale
 def test_rejects_unknown_scale_rows():
     with pytest.raises(ValueError, match="scale_rows"):
         make_cnn("x", scale_rows="validation")
+
+
+def test_skip_flat_targets_ignores_the_value_of_flat_points(synthetic_surface):
+    """Flat points keep their place in the inputs but their targets must not reach the fit."""
+    surface = synthetic_surface.iloc[:200].copy()
+    col = surface.columns.get_loc(("30DAY", 120.0))
+    inner = surface.columns.get_loc(("30DAY", 110.0))
+    surface.iloc[50:60, col] = surface.iloc[50:60, inner]
+    model = make_cnn("m", seeds=1, epochs=2, channels=4, device="cpu", skip_flat_targets=True)
+    seen = {}
+
+    def spy(inputs, Y, *args, **kwargs):
+        seen["Y"] = Y.clone()
+        return TorchForecaster._train(model, inputs, Y, *args, **kwargs)
+
+    model._train = spy
+    model.fit(surface)
+    missing = ~torch.isfinite(seen["Y"])
+    # targets of the changes 49->50, ..., 59->60: eleven days, that point only
+    assert missing.sum() == 11
+    assert missing[:, col].sum() == 11
+    assert np.isfinite(model.predict_change(surface)).all()
+
+
+def test_skip_flat_targets_keeps_days_with_a_missing_point(synthetic_surface):
+    surface = synthetic_surface.iloc[:200].copy()
+    surface.loc[surface.index[80:90], ("30DAY", 80.0)] = np.nan
+    pairs = {}
+    for skip in (False, True):
+        model = make_cnn("m", seeds=1, epochs=1, channels=4, device="cpu", skip_flat_targets=skip)
+        model.fit(surface)
+        pairs[skip] = model.fit_log[-1]["n_pairs"]
+    assert pairs[True] - pairs[False] == 11

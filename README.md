@@ -715,6 +715,45 @@ Values are vol points per day per unit of vega.
   information about the market, not cleaning of the Bloomberg mark. Trading costs are what stop it
   from being harvested.
 
+**Monthly 95/105 strangle** (pre-registered; `volsurf.strangle`, `scripts/monthly_strangle.py`). Same
+construction as the monthly straddle on 3-month SPX options, 67 rolls in 2021-2026, a window already
+used for the straddle. Net P&L per roll with the ConvLSTM signal: −0.26 vol points per unit of vega
+[−0.74, +0.19]; minus the straddle: −0.03 [−0.31, +0.20]. Not confirmed. The two trades are nearly the
+same (correlation 0.99 at mid), so the strangle does not change the conclusion.
+
+**Flat wings** (pre-registered; `scripts/flat_wings.py`, option `skip_flat_targets`). OVDV copies the
+last quoted strike outwards when no option trades there. That touches 0.25 % of the SPX points
+evaluated in 2008-2026, almost all at 30 days and 120 % moneyness, and practically none since 2021.
+Retraining without those points in the loss changes the MAE on the other points by −0.19 % of
+persistence [−0.39, −0.04] for the ConvLSTM and −0.28 % [−0.55, −0.07] for the CNN: indeterminate
+against the ±0.3 % margin, so they stay. Most of the difference comes from 2009. The retrained
+networks also recover days that were dropped for one missing point, which adds history when there is
+little of it; the two effects are not separated. From 2010 the ConvLSTM is equivalent (−0.06 %).
+
+**How large will tomorrow's move be?** (pre-registered; `volsurf.change_size`,
+`scripts/change_size.py`). The models above forecast the level of the surface. Here the forecast is
+the size of its change, `|IV_t - IV_{t-1}|` at each point, turned into a predictive distribution
+centred on persistence with the past forecast ratios. Score: CRPS (19 quantiles), SPX, 4,339 days in
+2009-2026, monthly refits. Each model adds one thing to the previous one.
+
+| Step | Change, % of the naive CRPS [95 % CI] | Reading (±0.3 % margin, Holm) |
+|---|---|---|
+| EWMA of past sizes vs rolling 252-day quantiles (naive) | −3.60 [−4.95, −2.50] | better |
+| Log-linear model on four EWMAs and the level vs EWMA | −1.57 [−1.96, −1.20] | better |
+| + index return, range and exchange calendar | −0.08 [−0.39, +0.36] | indeterminate |
+| + ConvLSTM correction | −0.24 [−0.38, −0.10] | indeterminate (below the margin) |
+
+- **Size is far more predictable than direction.** Out-of-sample R² of the size is 0.29 for the
+  log-linear model (against the 252-day mean); that of the change itself is 0.01 for the ConvLSTM
+  (against persistence).
+- **Most of it is persistence of the size.** The EWMA, with nothing estimated, gives about 70 % of the
+  gain, and the log-linear model beats it by 1.6 %. A network is not needed.
+- **Calibration:** the naive 90 % band covers 94.6 % of the changes in calm markets and 82.7 % in
+  turbulent ones; the log-linear band covers 91.4 % and 90.8 % and is 9 % narrower on average.
+- It holds at every tenor and in every year, and on NDX (−3.9 %) and RUT (−3.7 %).
+- **Not in the model:** since 2019 the 30-day move on FOMC days is 33 % larger than forecast relative
+  to other days, 25 % on payroll days and 11 % on CPI days (descriptive, 61 to 95 days, no interval).
+
 ## Repository layout
 
 ```
