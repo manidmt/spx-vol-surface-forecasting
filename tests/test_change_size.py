@@ -107,3 +107,59 @@ def test_network_trains_when_a_point_starts_late_and_misses_days():
     )
     assert np.isfinite(net).all(axis=None)
     assert np.isfinite(log[0]["val_net"]) and log[0]["val_net"] <= log[0]["val_linear"]
+
+
+def schedule_of(**dates):
+    rows = [(e, pd.Timestamp(d)) for e, ds in dates.items() for d in ds]
+    out = pd.DataFrame(rows, columns=["event", "date"]).astype({"date": "datetime64[ns]"})
+    return out.assign(known_from=pd.Timestamp.min, withdrawn_from=pd.Timestamp.max)
+
+
+def test_announcement_flags_mark_the_first_session_that_can_react():
+    index = pd.DatetimeIndex(["2015-04-01", "2015-04-02", "2015-04-06", "2015-04-07", "2015-04-08"])
+    # Friday 3 April is a market holiday; the first row has no previous close
+    schedule = schedule_of(nfp=["2015-04-03"], fomc=["2015-04-01", "2015-04-07"], cpi=["2015-05-22"])
+    flags = cs.announcement_flags(index, schedule)
+    assert flags["nfp"].tolist() == [0, 0, 1, 0, 0]
+    assert flags["fomc"].tolist() == [0, 0, 0, 1, 0]
+    assert flags["cpi"].sum() == 0
+    after = cs.with_day_after(flags)
+    assert after["fomc_after"].tolist() == [0, 0, 0, 0, 1]
+    assert after[flags.columns].equals(flags)
+
+
+def test_announcement_effect_recovers_and_shrinks_the_coefficients():
+    rng = np.random.default_rng(3)
+    flags = (rng.random((6000, 2)) < 0.1).astype(float)
+    true = np.array([[0.4, 0.0], [0.1, -0.3]])  # tenors x announcements
+    size = np.exp(0.2 + np.repeat(flags @ true.T, 3, axis=1)) * rng.exponential(size=(6000, 6))
+    size[:50] = np.nan
+    seen = flags[50:].sum(axis=0)
+    free = cs.AnnouncementEffect(n_tenors=2, shrinkage=0).fit(flags, size)
+    np.testing.assert_allclose(free.coef, true, atol=0.08)
+    shrunk = cs.AnnouncementEffect(n_tenors=2).fit(flags, size)
+    np.testing.assert_allclose(shrunk.coef, free.coef * seen / (seen + cs.SHRINKAGE))
+    effect = free.log_effect(np.array([[1.0, 1.0], [0.0, 0.0]]))
+    np.testing.assert_allclose(effect[0], np.repeat(free.coef.sum(axis=1), 3))
+    assert (effect[1] == 0).all()
+
+
+def test_announcements_only_move_the_flagged_days_and_use_the_past():
+    s = simulated_surface(400)
+    X, y, start = cs.own_inputs(s), s.diff(), s.index[260]
+    flags = pd.DataFrame(0.0, index=s.index, columns=["fomc", "nfp"])
+    flags.iloc[5::20, 0] = 1
+    flags.iloc[11::21, 1] = 1
+    base = cs.walk_forward_scale(X, y, start)
+    out = cs.walk_forward_scale(X, y, start, flags)
+    on = flags.loc[base.index].any(axis=1)
+    pd.testing.assert_frame_equal(out[~on], base[~on])
+    assert (out[on] != base[on]).all().all()
+    none = cs.walk_forward_scale(X, y, start, flags * 0)
+    pd.testing.assert_frame_equal(none, base)
+    # the change of the day being forecast and later ones do not matter
+    y2 = y.copy()
+    y2.iloc[330:] *= 3
+    later = cs.walk_forward_scale(X, y2, start, flags)
+    month = s.index[330].to_period("M").to_timestamp()
+    pd.testing.assert_frame_equal(later[later.index < month], out[out.index < month])

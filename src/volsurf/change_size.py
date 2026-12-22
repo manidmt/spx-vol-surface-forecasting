@@ -15,7 +15,7 @@ import pandas as pd
 import torch
 from torch import nn
 
-from volsurf.features import options_calendar_features
+from volsurf.features import calendar_features, options_calendar_features
 from volsurf.models.convlstm import SurfaceConvLSTM
 from volsurf.protocol import refit_schedule
 
@@ -25,6 +25,8 @@ FLOOR = 0.01  # vol points added inside the logs (the grid is quoted to about 0.
 LEVELS = np.round(np.arange(0.05, 0.96, 0.05), 2)
 TAILS = np.array([0.01, 0.99])
 CLIP = 8.0
+ANNOUNCEMENTS = ("fomc", "nfp", "cpi")
+SHRINKAGE = 50  # announcements: a coefficient seen n times is multiplied by n / (n + SHRINKAGE)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -69,6 +71,20 @@ def with_market(own: np.ndarray, market: pd.DataFrame) -> np.ndarray:
     """``own`` with the market columns repeated at every grid point."""
     m = np.repeat(market.to_numpy()[:, None, :], own.shape[1], axis=1)
     return np.concatenate([own, m], axis=2)
+
+
+def announcement_flags(index: pd.DatetimeIndex, schedule: pd.DataFrame) -> pd.DataFrame:
+    """Scheduled announcements due after session ``t-1`` and no later than ``t``, one 0/1 column each.
+
+    Row ``t`` uses the schedule published at the close of ``t-1``; the first row is 0.
+    """
+    ahead = calendar_features(index, schedule)[[f"{name}_next" for name in ANNOUNCEMENTS]]
+    return ahead.set_axis(list(ANNOUNCEMENTS), axis=1).shift(1).fillna(0.0)
+
+
+def with_day_after(flags: pd.DataFrame) -> pd.DataFrame:
+    """``flags`` and the flags of the previous session."""
+    return flags.join(flags.shift(1).fillna(0.0).add_suffix("_after"))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -124,14 +140,52 @@ class LogLinearScale:
         return np.einsum("tci,ci->tc", self._design(X), self.beta)
 
 
-def walk_forward_scale(X: np.ndarray, changes: pd.DataFrame, test_start: pd.Timestamp) -> pd.DataFrame:
-    """Scale of every test day, refitted on the first test day of each month on the days before it."""
+class AnnouncementEffect:
+    """Shift of the log scale on announcement days, one coefficient per announcement and tenor.
+
+    Second stage: fitted to the ratios ``|y| / s`` of a scale model by the same loss, pooling the
+    moneyness points of a tenor, and shrunk towards zero by the number of announcements seen. The
+    level of the other days is free in the fit and left out of the result: the predictive
+    distribution is a multiple of past ratios, so a common factor changes nothing.
+    """
+
+    def __init__(self, n_tenors: int = 7, shrinkage: float = SHRINKAGE):
+        self.n_tenors, self.shrinkage = n_tenors, shrinkage
+
+    def fit(self, flags: np.ndarray, ratio: np.ndarray) -> "AnnouncementEffect":
+        """``flags`` is ``(days, announcements)``; ``ratio`` is ``(days, points)``, tenor by tenor."""
+        self.width = ratio.shape[1] // self.n_tenors
+        pooled = ratio.reshape(len(ratio), self.n_tenors, self.width).transpose(0, 2, 1)
+        pooled = pooled.reshape(-1, self.n_tenors)
+        X = np.repeat(flags, self.width, axis=0)[:, None, :].repeat(self.n_tenors, axis=1)
+        model = LogLinearScale().fit(X, pooled)
+        seen = flags[np.isfinite(ratio).any(axis=1)].sum(axis=0)
+        self.coef = model.beta[:, 1:] / model.sd * seen / (seen + self.shrinkage)
+        return self
+
+    def log_effect(self, flags: np.ndarray) -> np.ndarray:
+        return np.repeat(flags @ self.coef.T, self.width, axis=1)
+
+
+def walk_forward_scale(
+    X: np.ndarray, changes: pd.DataFrame, test_start: pd.Timestamp, flags: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """Scale of every test day, refitted on the first test day of each month on the days before it.
+
+    ``flags`` (same rows as ``changes``) adds an ``AnnouncementEffect`` on top of the linear model.
+    """
     size = changes.abs().to_numpy()
     out = pd.DataFrame(np.nan, index=changes.index[changes.index >= test_start], columns=changes.columns)
     for refit, days in refit_schedule(changes.index, test_start):
         k = changes.index.get_loc(refit)
         rows = slice(k, k + len(days))
-        out.loc[days] = np.exp(LogLinearScale().fit(X[:k], size[:k]).log_scale(X[rows]))
+        model = LogLinearScale().fit(X[:k], size[:k])
+        log_scale = model.log_scale(X[rows])
+        if flags is not None:
+            D = flags.to_numpy(dtype=float)
+            ratio = size[:k] * np.exp(-model.log_scale(X[:k]))
+            log_scale = log_scale + AnnouncementEffect().fit(D[:k], ratio).log_effect(D[rows])
+        out.loc[days] = np.exp(log_scale)
     return out
 
 
